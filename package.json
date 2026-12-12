@@ -1,8 +1,11 @@
 {
   "name": "dsh-video-to-script",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "private": false,
   "type": "module",
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  },
   "description": "视频转剧本：ffmpeg 抽音轨与场景切帧、FunASR 逐句转写、画面识别对齐，产出分集文字稿、分集剧本、台词合集、剧本合集 docx 与剧集索引 xlsx。",
   "exports": {
     ".": "./index.js",
@@ -24,6 +27,7 @@
     "icon.svg",
     "cordis.patch.yml",
     "README.md",
+    "CHANGELOG.md",
     "DISCLAIMER.md",
     "LICENSE"
   ],
