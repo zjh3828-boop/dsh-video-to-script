@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "视频转剧本",
+    "description": "把整部短剧视频还原成剧本：ffmpeg 抽 16k 单声道音轨并按场景切换抽关键帧，FunASR（Paraformer-Large + FSMN-VAD + CT-Punc）逐句转写带时间码，逐帧看画面后按时间码对齐说话人，产出分集文字稿、分集剧本、台词文字稿、剧本合集 docx/md 和剧集索引 xlsx。对话里说「把这条视频转成剧本」即可，会先做环境检查再逐集跑；台词只修正明显错字，不编造不扩写。需要本机有 ffmpeg；语音识别要装 FunASR（约 3-5GB，可用工具一键安装），docx/xlsx 用 python-docx 与 openpyxl 生成。画面识别由当前模型的读图能力完成，说话人靠画面推断，群戏和旁白可能标错，拿不准的会标成「男声」「女声」。",
+    "detail": "docs/DETAIL.md"
+  }
+}

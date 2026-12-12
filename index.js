@@ -1,0 +1,744 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import {
+  DEFAULTS,
+  defaultOutputRoot,
+  ensureDir,
+  exists,
+  expandHome,
+  formatTime,
+  readSettings,
+  resolveAsrPython,
+  resolveFfmpeg,
+  resolvePython,
+  run,
+  settingsPath,
+  writeSettings,
+} from './lib/env.mjs'
+import { extractAudio, extractFrames, probe } from './lib/media.mjs'
+import { episodePaths, transcribe, writeTranscriptTxt } from './lib/asr.mjs'
+import {
+  createProject,
+  episodeState,
+  findEpisode,
+  loadProject,
+  projectDirs,
+  saveProject,
+} from './lib/project.mjs'
+import { normalizeEpisodeScript, renderEpisodeScript, SCRIPT_INPUT_SCHEMA, validateEpisodeScript } from './lib/script.mjs'
+import { exportProject } from './lib/export.mjs'
+
+const PKG = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+
+export const name = 'video-to-script'
+export const inject = ['tools']
+
+const SETTINGS_SHAPE = {
+  type: 'object',
+  description: '可选：顺手保存这些设置（只写给出的字段）。',
+  additionalProperties: false,
+  properties: {
+    outputRoot: { type: 'string', description: '交付根目录，默认 桌面\\视频转剧本。' },
+    ffmpegPath: { type: 'string', description: 'ffmpeg.exe 绝对路径，留空自动找。' },
+    ffprobePath: { type: 'string', description: 'ffprobe.exe 绝对路径，留空自动找。' },
+    asrPythonPath: { type: 'string', description: '装好 funasr 的 python 绝对路径。' },
+    pythonPath: { type: 'string', description: '生成 docx/xlsx 的 python 绝对路径。' },
+    hotwords: { type: 'array', items: { type: 'string' }, description: '热词表，人名、地名、专有名词。' },
+    sceneThreshold: { type: 'number', description: '场景切换阈值，默认 0.22，越大切点越少。' },
+    minFrames: { type: 'number', description: '每集最少抽帧数，默认 8。' },
+    maxFrames: { type: 'number', description: '每集最多抽帧数，默认 18。' },
+    frameMaxEdge: { type: 'number', description: '关键帧最长边像素，默认 800。' },
+    pipIndex: { type: 'string', description: 'pip 源，默认清华镜像。' },
+  },
+}
+
+const PROJECT_PARAM = {
+  type: 'string',
+  description: '项目目录（video_script_init 返回的 root）。',
+}
+
+const EPISODES_PARAM = {
+  description: '要处理的集：集号数组，或 "all"。默认 "all"。',
+  oneOf: [
+    { type: 'array', items: { type: 'number' } },
+    { type: 'string', enum: ['all'] },
+  ],
+}
+
+function ok(payload, markdown) {
+  return { ok: true, markdown, ...payload }
+}
+
+function fail(message, extra = {}) {
+  return { ok: false, markdown: message, message, ...extra }
+}
+
+function textResult() {
+  return {
+    schema: {
+      type: 'object',
+      properties: {
+        ok: { type: 'boolean', description: '这一步是否成功。' },
+        markdown: { type: 'string', description: '给人看的结果说明。' },
+      },
+      additionalProperties: true,
+    },
+    render(args, value) {
+      if (value && typeof value === 'object' && typeof value.markdown === 'string') {
+        return [{ type: 'text', text: value.markdown }]
+      }
+      return [{ type: 'text', text: JSON.stringify(value, null, 2) }]
+    },
+  }
+}
+
+function pickEpisodes(project, spec) {
+  const all = project.episodes.map((episode) => episode.no)
+  if (spec === undefined || spec === null || spec === 'all') return all
+  const list = Array.isArray(spec) ? spec.map(Number) : [Number(spec)]
+  const out = list.filter((no) => Number.isFinite(no) && all.includes(no))
+  return out.length ? out : all
+}
+
+async function withContext(config, work) {
+  const settings = { ...DEFAULTS, ...readSettings(), ...(config && typeof config === 'object' ? config : {}) }
+  const ffmpeg = resolveFfmpeg(settings)
+  return work({ settings, ffmpeg })
+}
+
+/* ------------------------------------------------------------------ doctor */
+
+async function doctor(args) {
+  const saved = readSettings()
+  if (args && args.settings && typeof args.settings === 'object') {
+    writeSettings(args.settings)
+  }
+  const settings = { ...DEFAULTS, ...readSettings() }
+  const ffmpeg = resolveFfmpeg(settings)
+  const python = resolvePython(settings)
+  const asrPython = resolveAsrPython(settings)
+  const lines = []
+  const checks = []
+
+  checks.push({
+    name: 'ffmpeg',
+    ok: Boolean(ffmpeg.path),
+    path: ffmpeg.path,
+    hint: ffmpeg.path ? '' : '没找到 ffmpeg：装一个并把它放进 PATH，或在 video_script_doctor 的 settings.ffmpegPath 里写绝对路径。',
+  })
+  checks.push({
+    name: 'ffprobe',
+    ok: Boolean(ffmpeg.ffprobe),
+    path: ffmpeg.ffprobe,
+    hint: ffmpeg.ffprobe ? '' : 'ffprobe 通常和 ffmpeg 同一个目录，一起装。',
+  })
+  checks.push({
+    name: 'python',
+    ok: Boolean(python.path),
+    path: python.path,
+    source: python.source,
+    hint: python.path ? '' : '没找到 python，docx/xlsx 生成不了。',
+  })
+  let pythonModules = false
+  if (python.path) {
+    const { code } = await run(python.path, ['-c', 'import docx, openpyxl'], { timeoutMs: 60000, allowFailure: true })
+    pythonModules = code === 0
+    checks.push({
+      name: 'python-docx / openpyxl',
+      ok: pythonModules,
+      path: python.path,
+      hint: pythonModules ? '' : `这个 python 缺 python-docx/openpyxl：${python.path} -m pip install python-docx openpyxl`,
+    })
+  }
+  checks.push({
+    name: 'funasr',
+    ok: Boolean(asrPython.path),
+    path: asrPython.path,
+    source: asrPython.source,
+    hint: asrPython.path ? '' : '没有装好 funasr 的解释器：用 video_script_doctor 的 install_asr: true + confirm: true 自动装（约 3-5GB）。',
+  })
+  if (asrPython.path) {
+    const { code } = await run(asrPython.path, ['-c', 'import funasr'], { timeoutMs: 120000, allowFailure: true })
+    const last = checks[checks.length - 1]
+    last.ok = code === 0
+    if (code !== 0) last.hint = '解释器在，但 import funasr 失败：检查是否装齐 torch/torchaudio/funasr。'
+  }
+
+  if (args && (args.install_asr === true)) {
+    if (args.confirm !== true) {
+      return fail('安装 FunASR 要下载 PyTorch 和模型，约 3-5GB，会写好几分钟。确认请带 confirm: true 再调用。')
+    }
+    const install = await installAsr(settings, python.path)
+    lines.push(`## 装 FunASR${install.ok ? '：完成' : '：失败'}`)
+    lines.push('')
+    lines.push(install.markdown)
+    lines.push('')
+  }
+
+  const ready = checks.every((item) => item.ok)
+  lines.push(`## 环境检查（${ready ? '就绪' : '缺东西'}）`)
+  lines.push('')
+  lines.push('| 检查项 | 状态 | 位置 |')
+  lines.push('| --- | --- | --- |')
+  for (const item of checks) {
+    lines.push(`| ${item.name} | ${item.ok ? '✅' : '❌'} | ${item.path ? `\`${item.path}\`` : '—'} |`)
+  }
+  lines.push('')
+  const hints = checks.filter((item) => !item.ok && item.hint).map((item) => `- ${item.name}：${item.hint}`)
+  if (hints.length) {
+    lines.push('## 怎么补')
+    lines.push('')
+    lines.push(...hints)
+    lines.push('')
+  }
+  lines.push(`设置文件：\`${settingsPath()}\``)
+  lines.push(`默认交付根目录：\`${defaultOutputRoot(settings)}\``)
+  lines.push('')
+  lines.push('设置里没写的字段可以带 settings 参数一次写进去，例如 settings.ffmpegPath、settings.hotwords。')
+
+  return ok(
+    {
+      ready,
+      checks,
+      settingsPath: settingsPath(),
+      outputRoot: defaultOutputRoot(settings),
+      funasrReady: Boolean(asrPython.path) && checks.find((item) => item.name === 'funasr').ok,
+    },
+    lines.join('\n'),
+  )
+}
+
+async function installAsr(settings, fallbackPython) {
+  const base = fallbackPython || (resolvePython(settings).path)
+  if (!base) return { ok: false, markdown: '没有可用的 python，无法创建 venv。先装 Python 3.10-3.12 或者用 DSH 自带运行时。' }
+  const venvRoot = path.join(process.env.DSH_HOME || path.join(process.env.USERPROFILE || '', '.dsh'), 'video-to-script', 'venv')
+  const venvPython = process.platform === 'win32'
+    ? path.join(venvRoot, 'Scripts', 'python.exe')
+    : path.join(venvRoot, 'bin', 'python3')
+  const index = String(settings.pipIndex || 'https://pypi.tuna.tsinghua.edu.cn/simple')
+  const log = []
+  try {
+    if (!exists(venvPython)) {
+      log.push(`创建 venv：${venvRoot}`)
+      await run(base, ['-m', 'venv', venvRoot], { timeoutMs: 10 * 60 * 1000 })
+    }
+    log.push('升级 pip')
+    await run(venvPython, ['-m', 'pip', 'install', '--upgrade', 'pip', '-i', index], { timeoutMs: 15 * 60 * 1000 })
+    log.push('装 torch / torchaudio（CPU 版）')
+    await run(
+      venvPython,
+      ['-m', 'pip', 'install', 'torch', 'torchaudio', '--index-url', 'https://download.pytorch.org/whl/cpu'],
+      { timeoutMs: 60 * 60 * 1000 },
+    )
+    log.push('装 funasr / modelscope')
+    await run(venvPython, ['-m', 'pip', 'install', 'funasr', 'modelscope', '-i', index], { timeoutMs: 60 * 60 * 1000 })
+    const { code } = await run(venvPython, ['-c', 'import funasr, torch;print(torch.__version__)'], { timeoutMs: 180000, allowFailure: true })
+    if (code !== 0) throw new Error('装完了但 import funasr 仍然失败')
+    writeSettings({ asrPythonPath: venvPython })
+    log.push(`完成：${venvPython}`)
+    return { ok: true, markdown: log.join('\n') }
+  } catch (error) {
+    log.push(`失败：${error && error.message ? error.message : error}`)
+    return { ok: false, markdown: log.join('\n') }
+  }
+}
+
+/* -------------------------------------------------------------------- init */
+
+async function init(args, config) {
+  return withContext(config, async ({ settings, ffmpeg }) => {
+    const source = expandHome(String(args.source || '').trim())
+    if (!source) return fail('要给 source：视频文件或存放视频的文件夹的绝对路径。')
+    const name = String(args.name || path.basename(source).replace(/\.[^.]+$/, '') || '未命名剧集')
+    const outputRoot = expandHome(String(args.outputRoot || settings.outputRoot || '')) || defaultOutputRoot(settings)
+    const segments = Array.isArray(args.segments) ? args.segments : []
+    const episodeCount = Number(args.episodes) || 0
+
+    const project = await createProject({
+      name,
+      sourcePath: source,
+      outputRoot: path.resolve(outputRoot),
+      ffprobe: ffmpeg.ffprobe,
+      episodeCount,
+      segments,
+    })
+
+    const lines = [
+      `## 建好项目：${project.name}`,
+      '',
+      `项目目录：\`${project.root}\``,
+      `源：\`${project.source.path}\`（${project.source.kind === 'folder' ? '文件夹' : '单个视频'}）`,
+      `集数：${project.episodes.length}`,
+      '',
+      '| 集 | 源文件 | 起点 | 时长 |',
+      '| --- | --- | --- | --- |',
+    ]
+    for (const episode of project.episodes.slice(0, 12)) {
+      lines.push(`| 第${episode.no}集 | ${path.basename(episode.video)} | ${episode.start ? formatTime(episode.start) : '0'} | ${formatTime(episode.duration)} |`)
+    }
+    if (project.episodes.length > 12) lines.push(`| … | 共 ${project.episodes.length} 集 | | |`)
+    lines.push('')
+    lines.push('下一步：`video_script_media` 抽音轨和关键帧。')
+
+    return ok({ root: project.root, episodes: project.episodes.length }, lines.join('\n'))
+  })
+}
+
+/* ------------------------------------------------------------------- media */
+
+async function media(args, config) {
+  return withContext(config, async ({ settings, ffmpeg }) => {
+    if (!ffmpeg.path) return fail('没找到 ffmpeg。先跑 video_script_doctor，按提示装 ffmpeg 或写 settings.ffmpegPath。')
+    const project = loadProject(args.project)
+    const selected = pickEpisodes(project, args.episodes)
+    const force = Boolean(args.force)
+    const threshold = Number.isFinite(Number(args.threshold)) ? Number(args.threshold) : Number(settings.sceneThreshold)
+    const lines = ['## 抽音轨 + 关键帧', '']
+    const results = []
+
+    for (const no of selected) {
+      const episode = findEpisode(project, no)
+      const paths = episodePaths(project, episode)
+      ensureDir(paths.dir)
+      ensureDir(paths.frames)
+      let duration = Number(episode.duration) || 0
+      if (!(duration > 0)) {
+        const info = await probe(ffmpeg.ffprobe, episode.video)
+        duration = info.duration
+        episode.duration = Math.round(duration * 1000) / 1000
+      }
+      const audio = !force && exists(paths.audio)
+        ? { file: paths.audio, reused: true }
+        : await extractAudio({ ffmpeg: ffmpeg.path, video: episode.video, out: paths.audio, start: episode.start, duration })
+      const frames = await extractFrames({
+        ffmpeg: ffmpeg.path,
+        video: episode.video,
+        dir: paths.frames,
+        threshold,
+        minFrames: Number(settings.minFrames) || 8,
+        maxFrames: Number(settings.maxFrames) || 18,
+        maxEdge: Number(settings.frameMaxEdge) || 800,
+        start: Number(episode.start) || 0,
+        duration,
+      })
+      episode.frames = frames.frames.length
+      saveProject(project)
+      results.push({ no, dir: paths.dir, frames: frames.frames, detected: frames.detected, filled: frames.filled, audio: paths.audio })
+      lines.push(`### 第${episode.no}集`)
+      lines.push('')
+      lines.push(`音轨：\`${path.relative(project.root, paths.audio)}\`${audio.reused ? '（复用）' : ''}`)
+      lines.push(`关键帧：${frames.frames.length} 张（场景切换检出 ${frames.detected}，均匀补 ${frames.filled}）→ \`${path.relative(project.root, paths.frames)}\``)
+      lines.push('')
+      lines.push('时间码：' + frames.frames.map((frame) => frame.time).join(' / '))
+      lines.push('')
+    }
+
+    lines.push('每张帧的文件名就是它在片子里的时间码。接下来用 read_image 逐帧看画面，把人物、场景、动作、景别、是否闪回、是否手机屏幕记下来，再写进 video_script_write 的 scenes。')
+    return ok({ episodes: results.map((item) => ({ no: item.no, dir: item.dir, frames: item.frames })) }, lines.join('\n'))
+  })
+}
+
+/* -------------------------------------------------------------- transcribe */
+
+async function transcribeTool(args, config) {
+  return withContext(config, async ({ settings }) => {
+    const project = loadProject(args.project)
+    const selected = pickEpisodes(project, args.episodes)
+    const asrPython = resolveAsrPython({ ...settings, ...(args.python ? { asrPythonPath: args.python } : {}) })
+    if (!asrPython.path) {
+      return fail('没有装好 funasr 的解释器。先跑 video_script_doctor 的 install_asr: true + confirm: true，或用 settings.asrPythonPath 指定。')
+    }
+    if (Array.isArray(args.hotwords) && args.hotwords.length) {
+      writeSettings({ hotwords: args.hotwords })
+      settings.hotwords = args.hotwords
+    }
+    const lines = ['## 逐句转写', '']
+    const results = []
+    for (const no of selected) {
+      const episode = findEpisode(project, no)
+      const paths = episodePaths(project, episode)
+      if (!exists(paths.audio)) {
+        lines.push(`- 第${episode.no}集：还没有音轨，先跑 video_script_media。`)
+        continue
+      }
+      if (exists(paths.transcript) && !args.force) {
+        const data = JSON.parse(readFileSync(paths.transcript, 'utf8'))
+        const file = writeTranscriptTxt(project, episode, data.sentences || [])
+        episode.lines = (data.sentences || []).length
+        results.push({ no, sentences: episode.lines, transcript: paths.transcript, text: file })
+        lines.push(`- 第${episode.no}集：已有转写（${episode.lines} 句），复用。`)
+        continue
+      }
+      const data = await transcribe({
+        python: asrPython.path,
+        audioFile: paths.audio,
+        outFile: paths.transcript,
+        settings,
+      })
+      const file = writeTranscriptTxt(project, episode, data.sentences)
+      episode.lines = data.sentences.length
+      saveProject(project)
+      results.push({ no, sentences: data.sentences.length, transcript: paths.transcript, text: file })
+      lines.push(`### 第${episode.no}集：${data.sentences.length} 句`)
+      lines.push('')
+      lines.push('```')
+      lines.push(data.sentences.slice(0, 6).map((item) => `[${formatTime(item.start)}-${formatTime(item.end)}] ${item.text}`).join('\n'))
+      lines.push('```')
+      lines.push('')
+    }
+    lines.push('台词原文进了 `分集文字稿/第N集.txt`。接下来配画面写剧本：用 video_script_write 传 scenes。')
+    return ok({ episodes: results }, lines.join('\n'))
+  })
+}
+
+/* ------------------------------------------------------------------- write */
+
+async function write(args, config) {
+  return withContext(config, async ({ settings }) => {
+    const project = loadProject(args.project)
+    const no = Number(args.episode)
+    if (!Number.isFinite(no)) return fail('要给 episode：集号。')
+    const episode = findEpisode(project, no)
+    const input = args.script || args.scene || null
+    if (!input || typeof input !== 'object') return fail('要给 script：这一集的场次 JSON（scenes 数组）。')
+
+    const normalized = normalizeEpisodeScript(input, no)
+    const { issues, stats, errors, warnings } = validateEpisodeScript(normalized, no)
+    const paths = episodePaths(project, episode)
+    ensureDir(paths.dir)
+    ensureDir(projectDirs(project.root).scripts)
+
+    if (errors > 0 && !args.force) {
+      return ok(
+        {
+          written: false,
+          errors,
+          warnings,
+          issues,
+          stats,
+        },
+        renderIssues(no, issues, stats, '发现问题，先没写文件。改完再调一次；确实要按现状落盘就带 force: true。'),
+      )
+    }
+
+    writeFileSync(paths.script, `${JSON.stringify({ ...normalized, episode: no }, null, 2)}\n`, 'utf8')
+    const text = renderEpisodeScript(normalized, no)
+    const outFile = path.join(projectDirs(project.root).scripts, `第${no}集.txt`)
+    writeFileSync(outFile, text, 'utf8')
+    episode.title = normalized.title
+    episode.summary = normalized.summary || episode.summary || ''
+    episode.hook = normalized.hook || episode.hook || ''
+    episode.lines = stats.lines
+    saveProject(project)
+
+    const head = `## 第${no}集写入完成`
+    const body = renderIssues(no, issues, stats, '')
+    return ok(
+      { written: true, file: outFile, errors, warnings, issues, stats },
+      [head, '', `文件：\`${outFile}\``, '', body].filter(Boolean).join('\n'),
+    )
+  })
+}
+
+function renderIssues(no, issues, stats, tail) {
+  const lines = []
+  if (!issues.length) {
+    lines.push('自查：没有发现问题。')
+  } else {
+    for (const level of ['error', 'warn']) {
+      const list = issues.filter((item) => item.level === level)
+      if (!list.length) continue
+      lines.push(`### ${level === 'error' ? '必须改' : '建议改'}（${list.length}）`)
+      lines.push('')
+      for (const item of list) {
+        lines.push(`- ${item.scene ? `第 ${item.scene} 场：` : ''}${item.message}`)
+      }
+      lines.push('')
+    }
+  }
+  lines.push(`统计：${stats.scenes} 场 / ${stats.actions} 条动作 / ${stats.lines} 句台词 / ${stats.lineChars} 字 / ${stats.characters} 个角色`)
+  if (tail) {
+    lines.push('')
+    lines.push(tail)
+  }
+  return lines.join('\n')
+}
+
+/* ------------------------------------------------------------------ export */
+
+async function exportTool(args, config) {
+  return withContext(config, async ({ settings }) => {
+    const project = loadProject(args.project)
+    const python = resolvePython(settings, args.python || '')
+    if (!python.path) return fail('没有可用的 python，docx/xlsx 生成不了。先跑 video_script_doctor。')
+    const result = await exportProject({
+      project,
+      python: python.path,
+      meta: args.meta && typeof args.meta === 'object' ? args.meta : undefined,
+    })
+    saveProject(project)
+    const dirs = projectDirs(project.root)
+    const lines = [
+      '## 交付物已生成',
+      '',
+      ...result.written.map((file) => `- \`${file}\``),
+      '',
+      `共 ${result.stats.episodes} 集、${result.stats.lines} 句台词。`,
+    ]
+    if (!exists(path.join(dirs.scripts))) lines.push('', '还没产出分集剧本，先跑 video_script_write。')
+    lines.push('', '交付前按提示词第六节自查：集数齐、集名不重、场次号和集数对应、每场有时间码、台词能回查原文、docx/xlsx 能打开。')
+    return ok({ written: result.written, stats: result.stats }, lines.join('\n'))
+  })
+}
+
+/* ------------------------------------------------------------------ status */
+
+async function status(args, config) {
+  return withContext(config, async () => {
+    const project = loadProject(args.project)
+    const rows = project.episodes.map((episode) => {
+      const state = episodeState(project, episode)
+      return { no: episode.no, ...state }
+    })
+    const done = rows.filter((row) => row.script === 'done').length
+    const transcribed = rows.filter((row) => row.asr === 'done').length
+    const mediaDone = rows.filter((row) => row.media === 'done').length
+    const lines = [
+      `## ${project.name}`,
+      '',
+      `项目：\`${project.root}\``,
+      `进度：抽帧 ${mediaDone}/${rows.length}，转写 ${transcribed}/${rows.length}，剧本 ${done}/${rows.length}`,
+      '',
+      '| 集 | 抽帧 | 帧数 | 转写 | 台词句数 | 剧本 | 标题 |',
+      '| --- | --- | --- | --- | --- | --- | --- |',
+    ]
+    for (const row of rows) {
+      const episode = project.episodes.find((item) => item.no === row.no)
+      lines.push(`| ${row.no} | ${mark(row.media)} | ${row.frames} | ${mark(row.asr)} | ${row.lines} | ${mark(row.script)} | ${episode && episode.title ? episode.title : ''} |`)
+    }
+    lines.push('')
+    return ok({ episodes: rows, totals: { media: mediaDone, asr: transcribed, script: done, total: rows.length } }, lines.join('\n'))
+  })
+}
+
+function mark(state) {
+  if (state === 'done') return '✅'
+  if (state === 'partial') return '◐'
+  return '⬜'
+}
+
+/* -------------------------------------------------------------------- skill */
+
+function skillContent() {
+  const file = path.join(HERE, 'skills', 'video-to-script', 'SKILL.md')
+  if (!exists(file)) return null
+  const raw = readFileSync(file, 'utf8')
+  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/)
+  if (!match) return { description: '视频转剧本工作流', whenToUse: '', content: raw, dir: path.dirname(file) }
+  const head = match[1]
+  const body = match[2].trim()
+  const pick = (key) => {
+    const line = head.split(/\r?\n/).find((item) => item.trim().startsWith(`${key}:`))
+    return line ? line.slice(line.indexOf(':') + 1).trim().replace(/^["']|["']$/g, '') : ''
+  }
+  return {
+    description: pick('description') || '视频转剧本工作流',
+    whenToUse: pick('whenToUse') || '',
+    content: body,
+    dir: path.dirname(file),
+  }
+}
+
+/* --------------------------------------------------------------------- apply */
+
+export function apply(ctx, config = {}) {
+  const tools = [
+    {
+      name: 'video_script_doctor',
+      description: [
+        '检查视频转剧本的本地环境：ffmpeg、ffprobe、python（docx/xlsx）、装了 funasr 的解释器，并读写本插件设置。',
+        '第一次用、或任何一步报「找不到 ffmpeg / python / funasr」时先调它。',
+        'install_asr 会创建 venv 并下载 PyTorch 和 FunASR（约 3-5GB），必须同时带 confirm: true。',
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          settings: SETTINGS_SHAPE,
+          install_asr: { type: 'boolean', description: 'true 时自动装 FunASR 环境（需要 confirm: true）。' },
+          confirm: { type: 'boolean', description: '确认下载几个 GB，只在 install_asr 时需要。' },
+        },
+      },
+      timeoutMs: 90 * 60 * 1000,
+      execute: (args) => doctor(args || {}),
+    },
+    {
+      name: 'video_script_init',
+      description: [
+        '建一个视频转剧本项目：给一个视频文件夹（一集一个文件，按文件名自然排序）或单个视频文件，得到项目目录和集数计划。',
+        '单个视频要拆成多集时给 episodes（按时长均分）或 segments（给每段起止）。',
+        '项目目录里会新建 分集文字稿/、分集剧本/、episodes/ 三个位置。同名项目已存在会直接复用。',
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '剧名，也是项目目录名。' },
+          source: { type: 'string', description: '视频文件夹或视频文件的绝对路径。' },
+          episodes: { type: 'number', description: '单个视频要拆几集（按时长均分）；文件夹方式不用填。' },
+          segments: {
+            type: 'array',
+            description: '单个视频要按给定起止切时用：[{start:"00:00:00", end:"00:02:10"}]。',
+            items: {
+              type: 'object',
+              properties: { start: { type: 'string' }, end: { type: 'string' } },
+              required: ['start', 'end'],
+            },
+          },
+          outputRoot: { type: 'string', description: '交付根目录，默认桌面\\视频转剧本。' },
+        },
+        required: ['name', 'source'],
+      },
+      timeoutMs: 10 * 60 * 1000,
+      execute: (args) => init(args || {}, config),
+    },
+    {
+      name: 'video_script_media',
+      description: [
+        '给指定集抽 16k 单声道音轨，并按场景切换（select=gt(scene,T)，不按固定秒数）抽关键帧。',
+        '每张帧的文件名就是它在片中的时间码；文件存在 episodes/EPxx/frames/ 下。',
+        '返回每集的时间码清单。之后用 read_image 逐帧看画面。',
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          project: PROJECT_PARAM,
+          episodes: EPISODES_PARAM,
+          threshold: { type: 'number', description: '场景切换阈值，默认取设置里的 0.22。' },
+          force: { type: 'boolean', description: 'true 时重抽，不复用已有音轨。' },
+        },
+        required: ['project'],
+      },
+      timeoutMs: 120 * 60 * 1000,
+      execute: (args) => media(args || {}, config),
+    },
+    {
+      name: 'video_script_transcribe',
+      description: [
+        '用 FunASR（Paraformer-Large + FSMN-VAD + CT-Punc）把音轨转成逐句文字，带每句起止时间码，写 transcript.json 和 分集文字稿/第N集.txt。',
+        'hotwords 传人名、地名、专有名词，能明显减少同音错字；会顺手存进设置。',
+        '已有转写默认复用，force: true 才重跑。',
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          project: PROJECT_PARAM,
+          episodes: EPISODES_PARAM,
+          hotwords: { type: 'array', items: { type: 'string' }, description: '热词表，全剧人名、地名、专有名词。' },
+          force: { type: 'boolean', description: 'true 时重新转写。' },
+          python: { type: 'string', description: '临时指定装好 funasr 的解释器。' },
+        },
+        required: ['project'],
+      },
+      timeoutMs: 120 * 60 * 1000,
+      execute: (args) => transcribeTool(args || {}, config),
+    },
+    {
+      name: 'video_script_write',
+      description: [
+        '把一集的场次 JSON 校验成规范剧本，再写 分集剧本/第N集.txt 和 episodes/EPxx/script.json。',
+        '校验不通过时先不落盘，返回要改的清单（场次号、时间码、人物标注、行动线代词、说话人是否在本场人物行里等）。',
+        '行动线不要写他/她，不要写心理和气氛；台词一律来自转写原文，不许编。',
+        '确认要按现状落盘时带 force: true。',
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          project: PROJECT_PARAM,
+          episode: { type: 'number', description: '集号。' },
+          script: SCRIPT_INPUT_SCHEMA,
+          force: { type: 'boolean', description: 'true 时有 error 也写入。' },
+        },
+        required: ['project', 'episode', 'script'],
+      },
+      timeoutMs: 5 * 60 * 1000,
+      execute: (args) => write(args || {}, config),
+    },
+    {
+      name: 'video_script_export',
+      description: [
+        '把各集剧本汇总成交付物：台词文字稿.txt、剧本合集.md、剧本合集.docx（封面/简介/人物表/分集目录/正文）、剧集索引.xlsx（索引 + 全部台词两张表）。',
+        'meta 可传 logline（一句话）、synopsis（剧情简介）、cast（[{name,note}]），会存进 project.json 供下次复用。',
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          project: PROJECT_PARAM,
+          python: { type: 'string', description: '临时指定生成 docx/xlsx 的 python。' },
+          meta: {
+            type: 'object',
+            description: '合集用的元信息，可省略。',
+            properties: {
+              logline: { type: 'string' },
+              synopsis: { type: 'string' },
+              cast: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: { name: { type: 'string' }, note: { type: 'string' } },
+                  required: ['name'],
+                },
+              },
+            },
+          },
+        },
+        required: ['project'],
+      },
+      timeoutMs: 30 * 60 * 1000,
+      execute: (args) => exportTool(args || {}, config),
+    },
+    {
+      name: 'video_script_status',
+      description: '查看项目进度：每集抽帧、转写、剧本各到哪一步，帧数和台词句数。接着干之前先看一眼。',
+      parameters: {
+        type: 'object',
+        properties: { project: PROJECT_PARAM },
+        required: ['project'],
+      },
+      timeoutMs: 2 * 60 * 1000,
+      execute: (args) => status(args || {}, config),
+    },
+  ]
+
+  for (const definition of tools) {
+    const output = textResult()
+    ctx.effect(() =>
+      ctx.tools.register({
+        name: definition.name,
+        description: definition.description,
+        parameters: definition.parameters,
+        output,
+        timeoutMs: definition.timeoutMs,
+        isConcurrencySafe: () => false,
+        execute: definition.execute,
+      }),
+    )
+  }
+
+  const skills = ctx.get('skills')
+  const skill = skillContent()
+  if (skills && skill) {
+    ctx.effect(() =>
+      skills.register({
+        name: 'video-to-script',
+        description: skill.description,
+        whenToUse: skill.whenToUse,
+        content: skill.content,
+        source: 'runtime',
+        resourceBase: { kind: 'directory', path: skill.dir },
+        invocation: { modelInvocable: true, userInvocable: true },
+      }),
+    )
+  }
+}
