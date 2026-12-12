@@ -346,7 +346,7 @@ async function media(args, config) {
     for (const item of results) {
       lines.push(`### 第${item.no}集`, '')
       lines.push(`音轨：\`${path.relative(project.root, item.audio)}\`${item.reused ? '（复用）' : ''}`)
-      lines.push(`关键帧：${item.frames.length} 张（场景切换检出 ${item.detected}，均匀补 ${item.filled}）`)
+      lines.push(`关键帧：${item.frames.length} 张（场景切换检出 ${item.detected}${item.merged ? `，合并 ${item.merged} 个近距切点` : ''}${item.filled ? `，均匀补 ${item.filled}` : ''}）`)
       lines.push('', '时间码：' + item.frames.map((frame) => frame.time).join(' / '), '')
     }
     lines.push('每张帧的文件名就是它在片子里的时间码。接下来用 read_image 逐帧看画面，把人物、场景、动作、景别、是否闪回、是否手机屏幕记下来，再写进 video_script_write 的 scenes。')

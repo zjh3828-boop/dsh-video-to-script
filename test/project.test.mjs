@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { naturalCompare, parseShowinfoTimes, pickEvenly } from '../lib/media.mjs'
+import { dedupeCloseFrames, MIN_FRAME_GAP, naturalCompare, parseShowinfoTimes, pickEvenly } from '../lib/media.mjs'
 import { planEpisodes } from '../lib/project.mjs'
 
 test('文件名按第1集、第2集、第10集的自然顺序排', () => {
@@ -48,4 +48,17 @@ test('单个视频不拆集时整条算一集', () => {
 
 test('segments 起止不合法直接报错', () => {
   assert.throws(() => planEpisodes({ sourcePath: 'a.mp4', segments: [{ start: '00:02', end: '00:01' }] }), /起止时间不合法/)
+})
+
+test('相邻切点太近只留第一张（闪白/甩镜不白占名额）', () => {
+  const frames = [
+    { seconds: 1, file: 'a' },
+    { seconds: 1.12, file: 'b' },
+    { seconds: 1.5, file: 'c' },
+    { seconds: 2, file: 'd' },
+    { seconds: 2.2, file: 'e' },
+  ]
+  assert.deepEqual(dedupeCloseFrames(frames).map((frame) => frame.seconds), [1, 1.5, 2])
+  assert.equal(MIN_FRAME_GAP, 0.35)
+  assert.equal(dedupeCloseFrames(frames, 0).length, 5)
 })
