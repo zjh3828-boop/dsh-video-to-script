@@ -1,3 +1,11 @@
+/**
+ * 视频转剧本 · DSH 插件入口
+ *
+ * 免责声明（完整版见仓库根目录 DISCLAIMER.md）：
+ * 本插件及其产出仅用于个人学习、研究、评论与内部审阅，不得用于任何商业用途。
+ * 原视频/音频/画面/台词的权利归原权利人所有；本插件不提供片源、不下载、不破解。
+ * 转写与画面识别由机器完成，误差以原片为准，使用后果由使用者自行承担。
+ */
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
