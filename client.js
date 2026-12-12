@@ -307,7 +307,7 @@ function VtsPanel(props) {
         h('div', { style: S.card },
           h('div', { style: S.field },
             h('span', { style: S.label }, '交付根目录（留空 = 桌面\\视频转剧本）'),
-            h('input', { style: S.input, value: draft.outputRoot || '', onChange: set('outputRoot'), placeholder: 'C:\\Users\\你\\Desktop\\视频转剧本' }),
+            h('input', { style: S.input, value: draft.outputRoot || '', onChange: set('outputRoot'), placeholder: '%USERPROFILE%\\Desktop\\视频转剧本' }),
           ),
           h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 } },
             h('div', { style: S.field },
