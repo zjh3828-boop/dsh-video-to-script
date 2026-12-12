@@ -154,6 +154,38 @@ test('没有剧本时导出要报错', async () => {
   await assert.rejects(() => exportProject({ project, python: python.path || 'python' }), /还没有任何一集/)
 })
 
+test('还原说明里带免责声明', async () => {
+  const project = tempProject({ episodes: 1 })
+  const names = deliverableNames(project)
+  const python = resolvePython(readSettings())
+  if (!python.path) {
+    test.skip('本机没有可用的 python')
+    return
+  }
+  await exportProject({ project, python: python.path })
+  const check = [
+    'import json, sys',
+    'from docx import Document',
+    'doc = Document(sys.argv[1])',
+    'paras = [p.text for p in doc.paragraphs if p.text.strip()]',
+    'joined = "\\n".join(paras)',
+    'print(json.dumps({',
+    '  "hasSection": any("免责声明" in p for p in paras),',
+    '  "noCommercial": "不得用于任何商业用途" in joined,',
+    '  "noPiracy": "不提供片源" in joined,',
+    '  "selfRisk": "由使用者自行承担" in joined,',
+    '  "hasSelfCheck": any("自查结果" in p for p in paras),',
+    '}, ensure_ascii=False))',
+  ].join('\n')
+  const { stdout } = await run(python.path, ['-c', check, path.join(project.root, names.notes)])
+  const data = JSON.parse(stdout.trim().split(/\r?\n/).pop())
+  assert.equal(data.hasSection, true)
+  assert.equal(data.noCommercial, true)
+  assert.equal(data.noPiracy, true)
+  assert.equal(data.selfRisk, true)
+  assert.equal(data.hasSelfCheck, true)
+})
+
 test('台词文字稿落盘后能读回', async () => {
   const project = tempProject({ episodes: 1 })
   const names = deliverableNames(project)
