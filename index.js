@@ -30,6 +30,7 @@ import {
 } from './lib/project.mjs'
 import { normalizeEpisodeScript, renderEpisodeScript, SCRIPT_INPUT_SCHEMA, validateEpisodeScript } from './lib/script.mjs'
 import { exportProject } from './lib/export.mjs'
+import { ensureAsrPython, ensureFfmpeg, ensureRenderPython, readState } from './lib/provision.mjs'
 
 const PKG = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -52,6 +53,8 @@ const SETTINGS_SHAPE = {
     minFrames: { type: 'number', description: '每集最少抽帧数，默认 8。' },
     maxFrames: { type: 'number', description: '每集最多抽帧数，默认 18。' },
     frameMaxEdge: { type: 'number', description: '关键帧最长边像素，默认 800。' },
+    autoInstall: { type: 'boolean', description: '缺 ffmpeg / python-docx 时自动下载安装，默认 true。' },
+    autoInstallAsr: { type: 'boolean', description: '缺 FunASR 时自动安装（约 3-5GB），默认 true。' },
     pipIndex: { type: 'string', description: 'pip 源，默认清华镜像。' },
   },
 }
@@ -161,7 +164,9 @@ async function doctor(args) {
     ok: Boolean(asrPython.path),
     path: asrPython.path,
     source: asrPython.source,
-    hint: asrPython.path ? '' : '没有装好 funasr 的解释器：用 video_script_doctor 的 install_asr: true + confirm: true 自动装（约 3-5GB）。',
+    hint: asrPython.path
+      ? ''
+      : '没装 FunASR。第一次 video_script_transcribe 会自动装（约 3-5GB）；也可以现在就调 video_script_doctor 带 install_asr: true 装。',
   })
   if (asrPython.path) {
     const { code } = await run(asrPython.path, ['-c', 'import funasr'], { timeoutMs: 120000, allowFailure: true })
@@ -171,25 +176,25 @@ async function doctor(args) {
   }
 
   if (args && (args.install_asr === true)) {
-    if (args.confirm !== true) {
-      return fail('安装 FunASR 要下载 PyTorch 和模型，约 3-5GB，会写好几分钟。确认请带 confirm: true 再调用。')
+    if (args.confirm !== true && settings.autoInstallAsr !== true) {
+      return fail('安装 FunASR 要下载 PyTorch 和模型，约 3-5GB。确认请带 confirm: true 再调用。')
     }
-    const install = await installAsr(settings, python.path)
-    lines.push(`## 装 FunASR${install.ok ? '：完成' : '：失败'}`)
+    lines.push('## 装 FunASR')
     lines.push('')
-    lines.push(install.markdown)
-    lines.push('')
-    if (install.ok) {
-      const fresh = resolveAsrPython(readSettings())
+    try {
+      const installed = await ensureAsrPython({ ...settings, autoInstallAsr: true })
+      lines.push(`完成：\`${installed.path}\`（来源 ${installed.source}）`)
       const entry = checks.find((item) => item.name === 'funasr')
-      if (fresh.path && entry) {
-        const { code } = await run(fresh.path, ['-c', 'import funasr'], { timeoutMs: 180000, allowFailure: true })
-        entry.path = fresh.path
-        entry.source = 'venv'
-        entry.ok = code === 0
-        entry.hint = code === 0 ? '' : 'venv 建好了但 import funasr 仍失败，检查日志。'
+      if (entry) {
+        entry.path = installed.path
+        entry.source = installed.source
+        entry.ok = true
+        entry.hint = ''
       }
+    } catch (error) {
+      lines.push(`失败：${String(error && error.message ? error.message : error)}`)
     }
+    lines.push('')
   }
 
   const ready = checks.every((item) => item.ok)
@@ -208,10 +213,21 @@ async function doctor(args) {
     lines.push(...hints)
     lines.push('')
   }
+  const state = readState()
+  const recent = ['ffmpeg', 'render', 'asr'].filter((key) => state[key] && state[key].status !== 'done')
+  if (recent.length) {
+    lines.push('## 上次自动安装的记录')
+    lines.push('')
+    for (const key of recent) {
+      lines.push(`- ${key}：${state[key].status}｜${String(state[key].detail || '').slice(0, 300)}`)
+    }
+    lines.push('')
+  }
   lines.push(`设置文件：\`${settingsPath()}\``)
   lines.push(`默认交付根目录：\`${defaultOutputRoot(settings)}\``)
+  lines.push(`自动安装：ffmpeg / docx 依赖 ${settings.autoInstall === false ? '关' : '开'}，FunASR ${settings.autoInstallAsr === false ? '关' : '开'}`)
   lines.push('')
-  lines.push('设置里没写的字段可以带 settings 参数一次写进去，例如 settings.ffmpegPath、settings.hotwords。')
+  lines.push('设置里没写的字段可以带 settings 参数一次写进去，例如 settings.ffmpegPath、settings.hotwords、settings.autoInstallAsr。')
 
   return ok(
     {
@@ -219,53 +235,26 @@ async function doctor(args) {
       checks,
       settingsPath: settingsPath(),
       outputRoot: defaultOutputRoot(settings),
-      funasrReady: Boolean(asrPython.path) && checks.find((item) => item.name === 'funasr').ok,
+      funasrReady: Boolean(checks.find((item) => item.name === 'funasr' && item.ok)),
+      provision: state,
     },
     lines.join('\n'),
   )
 }
 
-async function installAsr(settings, fallbackPython) {
-  const base = fallbackPython || (resolvePython(settings).path)
-  if (!base) return { ok: false, markdown: '没有可用的 python，无法创建 venv。先装 Python 3.10-3.12 或者用 DSH 自带运行时。' }
-  const venvRoot = path.join(process.env.DSH_HOME || path.join(process.env.USERPROFILE || '', '.dsh'), 'video-to-script', 'venv')
-  const venvPython = process.platform === 'win32'
-    ? path.join(venvRoot, 'Scripts', 'python.exe')
-    : path.join(venvRoot, 'bin', 'python3')
-  const index = String(settings.pipIndex || 'https://pypi.tuna.tsinghua.edu.cn/simple')
-  const log = []
-  try {
-    if (!exists(venvPython)) {
-      log.push(`创建 venv：${venvRoot}`)
-      await run(base, ['-m', 'venv', venvRoot], { timeoutMs: 10 * 60 * 1000 })
-    }
-    log.push('升级 pip')
-    await run(venvPython, ['-m', 'pip', 'install', '--upgrade', 'pip', '-i', index], { timeoutMs: 15 * 60 * 1000 })
-    log.push('装 torch / torchaudio（CPU 版）')
-    await run(
-      venvPython,
-      ['-m', 'pip', 'install', 'torch', 'torchaudio', '--index-url', 'https://download.pytorch.org/whl/cpu'],
-      { timeoutMs: 60 * 60 * 1000 },
-    )
-    log.push('装 funasr / modelscope')
-    await run(venvPython, ['-m', 'pip', 'install', 'funasr', 'modelscope', '-i', index], { timeoutMs: 60 * 60 * 1000 })
-    const { code } = await run(venvPython, ['-c', 'import funasr, torch;print(torch.__version__)'], { timeoutMs: 180000, allowFailure: true })
-    if (code !== 0) throw new Error('装完了但 import funasr 仍然失败')
-    writeSettings({ asrPythonPath: venvPython })
-    log.push(`完成：${venvPython}`)
-    return { ok: true, markdown: log.join('\n') }
-  } catch (error) {
-    log.push(`失败：${error && error.message ? error.message : error}`)
-    return { ok: false, markdown: log.join('\n') }
-  }
-}
-
 /* -------------------------------------------------------------------- init */
 
 async function init(args, config) {
-  return withContext(config, async ({ settings, ffmpeg }) => {
+  return withContext(config, async ({ settings }) => {
     const source = expandHome(String(args.source || '').trim())
     if (!source) return fail('要给 source：视频文件或存放视频的文件夹的绝对路径。')
+    let ffmpeg = null
+    try {
+      ffmpeg = await ensureFfmpeg(settings)
+    } catch {
+      // 只有要读时长、按集均分时才必须 ffmpeg；给文件夹或整条当一集可以先建项目
+      ffmpeg = null
+    }
     const name = String(args.name || path.basename(source).replace(/\.[^.]+$/, '') || '未命名剧集')
     const outputRoot = expandHome(String(args.outputRoot || settings.outputRoot || '')) || defaultOutputRoot(settings)
     const segments = Array.isArray(args.segments) ? args.segments : []
@@ -291,7 +280,7 @@ async function init(args, config) {
       name,
       sourcePath: source,
       outputRoot: path.resolve(outputRoot),
-      ffprobe: ffmpeg.ffprobe,
+      ffprobe: ffmpeg ? ffmpeg.ffprobe : null,
       episodeCount,
       segments,
     })
@@ -320,8 +309,13 @@ async function init(args, config) {
 /* ------------------------------------------------------------------- media */
 
 async function media(args, config) {
-  return withContext(config, async ({ settings, ffmpeg }) => {
-    if (!ffmpeg.path) return fail('没找到 ffmpeg。先跑 video_script_doctor，按提示装 ffmpeg 或写 settings.ffmpegPath。')
+  return withContext(config, async ({ settings }) => {
+    let ffmpeg
+    try {
+      ffmpeg = await ensureFfmpeg(settings)
+    } catch (error) {
+      return fail(`ffmpeg 用不了：${String(error && error.message ? error.message : error)}\n（设置 autoInstall: true 时插件会自己下静态包到 %DSH_HOME%\\video-to-script\\bin。）`)
+    }
     const project = loadProject(args.project)
     const selected = pickEpisodes(project, args.episodes)
     const force = Boolean(args.force)
@@ -377,9 +371,14 @@ async function transcribeTool(args, config) {
   return withContext(config, async ({ settings }) => {
     const project = loadProject(args.project)
     const selected = pickEpisodes(project, args.episodes)
-    const asrPython = resolveAsrPython({ ...settings, ...(args.python ? { asrPythonPath: args.python } : {}) })
-    if (!asrPython.path) {
-      return fail('没有装好 funasr 的解释器。先跑 video_script_doctor 的 install_asr: true + confirm: true，或用 settings.asrPythonPath 指定。')
+    let asrPython
+    try {
+      asrPython = await ensureAsrPython({ ...settings, ...(args.python ? { asrPythonPath: args.python } : {}) })
+    } catch (error) {
+      return fail(
+        `FunASR 用不了：${String(error && error.message ? error.message : error)}\n`
+        + '首次转写会自动装（torch CPU + funasr，约 3-5GB，十分钟左右）；关掉了自动安装就调 video_script_doctor 带 install_asr: true。',
+      )
     }
     if (Array.isArray(args.hotwords) && args.hotwords.length) {
       writeSettings({ hotwords: args.hotwords })
@@ -502,8 +501,12 @@ function renderIssues(no, issues, stats, tail) {
 async function exportTool(args, config) {
   return withContext(config, async ({ settings }) => {
     const project = loadProject(args.project)
-    const python = resolvePython(settings, args.python || '')
-    if (!python.path) return fail('没有可用的 python，docx/xlsx 生成不了。先跑 video_script_doctor。')
+    let python
+    try {
+      python = await ensureRenderPython({ ...settings, ...(args.python ? { pythonPath: args.python } : {}) })
+    } catch (error) {
+      return fail(`生成 docx/xlsx 的 python 用不了：${String(error && error.message ? error.message : error)}\n（设置 autoInstall: true 时插件会自己建 venv 装 python-docx 和 openpyxl。）`)
+    }
     const result = await exportProject({
       project,
       python: python.path,
@@ -590,15 +593,15 @@ export function apply(ctx, config = {}) {
       name: 'video_script_doctor',
       description: [
         '检查视频转剧本的本地环境：ffmpeg、ffprobe、python（docx/xlsx）、装了 funasr 的解释器，并读写本插件设置。',
-        '第一次用、或任何一步报「找不到 ffmpeg / python / funasr」时先调它。',
-        'install_asr 会创建 venv 并下载 PyTorch 和 FunASR（约 3-5GB），必须同时带 confirm: true。',
+        '缺的依赖插件会自己装（ffmpeg 静态包放 %DSH_HOME%\\video-to-script\\bin，python-docx/openpyxl 建小 venv，FunASR 建 venv 装 torch CPU + funasr），装上以后各工具直接能用，不用手动 pip。',
+        '第一次用、或任何一步报「找不到 ffmpeg / python / funasr」时先调它；install_asr 可以现在就装 FunASR（约 3-5GB），不装的话首次转写会自动装。',
       ].join(''),
       parameters: {
         type: 'object',
         properties: {
           settings: SETTINGS_SHAPE,
-          install_asr: { type: 'boolean', description: 'true 时自动装 FunASR 环境（需要 confirm: true）。' },
-          confirm: { type: 'boolean', description: '确认下载几个 GB，只在 install_asr 时需要。' },
+          install_asr: { type: 'boolean', description: 'true 时立刻装 FunASR 环境（约 3-5GB）。' },
+          confirm: { type: 'boolean', description: 'autoInstallAsr 关掉时，装 FunASR 需要 confirm: true。' },
         },
       },
       timeoutMs: 90 * 60 * 1000,
@@ -638,7 +641,7 @@ export function apply(ctx, config = {}) {
       description: [
         '给指定集抽 16k 单声道音轨，并按场景切换（select=gt(scene,T)，不按固定秒数）抽关键帧。',
         '每张帧的文件名就是它在片中的时间码；文件存在 episodes/EPxx/frames/ 下。',
-        '返回每集的时间码清单。之后用 read_image 逐帧看画面。',
+        '缺 ffmpeg 时会自动下载静态包（约 200MB），不用手动装。返回每集的时间码清单，之后用 read_image 逐帧看画面。',
       ].join(''),
       parameters: {
         type: 'object',
@@ -658,7 +661,7 @@ export function apply(ctx, config = {}) {
       description: [
         '用 FunASR（Paraformer-Large + FSMN-VAD + CT-Punc）把音轨转成逐句文字，带每句起止时间码，写 transcript.json 和 分集文字稿/第N集.txt。',
         'hotwords 传人名、地名、专有名词，能明显减少同音错字；会顺手存进设置。',
-        '已有转写默认复用，force: true 才重跑。',
+        '缺 FunASR 时首次调用会自动装（torch CPU + funasr，约 3-5GB，十分钟上下），装完接着转。已有转写默认复用，force: true 才重跑。',
       ].join(''),
       parameters: {
         type: 'object',
@@ -699,6 +702,7 @@ export function apply(ctx, config = {}) {
       name: 'video_script_export',
       description: [
         '把各集剧本汇总成交付物：台词文字稿.txt、剧本合集.md、剧本合集.docx（封面/简介/人物表/分集目录/正文）、剧集索引.xlsx（索引 + 全部台词两张表）。',
+        '没有能生成 docx/xlsx 的 python 时自动建一个小 venv 装 python-docx 和 openpyxl。',
         'meta 可传 logline（一句话）、synopsis（剧情简介）、cast（[{name,note}]），会存进 project.json 供下次复用。',
       ].join(''),
       parameters: {

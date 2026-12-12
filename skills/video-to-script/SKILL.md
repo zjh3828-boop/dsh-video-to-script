@@ -11,11 +11,15 @@ whenToUse: 用户要「视频转剧本」「把这条短剧还原成剧本」「
 
 ## 先决条件
 
-跑之前先调 `video_script_doctor`。它报告 ffmpeg、ffprobe、python（docx/xlsx）、funasr 四项，缺哪项按提示补：
+依赖插件自己装，不用用户手动 pip：
 
-- ffmpeg 缺：让用户装 ffmpeg 并放进 PATH，或在设置 `ffmpegPath` 写绝对路径。
-- funasr 缺：只有用户明确同意下载约 3-5GB 时，才调 `video_script_doctor` 带 `install_asr: true, confirm: true`。
-- 不要替用户猜路径；`video_script_doctor` 返回的路径就是权威。
+- **ffmpeg**：第一次抽音轨/抽帧时自动下载静态包到 `%DSH_HOME%\video-to-script\bin`（约 200MB）。
+- **python-docx / openpyxl**：第一次导出时自动建 `venv-render` 装好（约 10MB）。
+- **FunASR**：第一次 `video_script_transcribe` 时自动建 `venv` 装 torch CPU + funasr + modelscope（约 3-5GB，十分钟上下）。
+
+所以正常流程直接 `video_script_init` 就行。只有一件事要先看一眼：跑 `video_script_doctor` 确认 Python 3.10-3.12 在（venv 都从它创建），以及上一次自动安装有没有失败。安装状态写在 `%DSH_HOME%\video-to-script\provision.json`，doctor 会把它读出来。
+
+用户明确说别自动下大文件时，才在设置里关 `autoInstallAsr`，然后 ask 用户是否手动装。不要替用户猜路径；doctor 返回的路径就是权威。
 
 ## 流水线（每一步都是一个工具调用）
 

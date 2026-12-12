@@ -38,13 +38,19 @@
 - 或者命令行交给 agent：让它用 `plugin_manager` 的 `install_bundle` 安装这个目录。
 - 装完新开一个会话，`video_script_doctor` 和 `video-to-script` skill 就都在了。
 
-### 2. 装依赖
+### 2. 依赖：插件自己装
 
-| 依赖 | 用途 | 说明 |
+装完插件直接用就行，缺什么它自己补（都装在 `%DSH_HOME%\video-to-script\` 下，不污染系统环境）：
+
+| 依赖 | 什么时候装 | 装到哪 |
 | --- | --- | --- |
-| ffmpeg / ffprobe | 抽音轨、抽帧 | 放进 PATH，或放到 `%DSH_HOME%\video-to-script\bin`，或在设置里写绝对路径 |
-| python + python-docx + openpyxl | 生成 docx / xlsx | DSH 自带运行时里就有；没有的话 `pip install python-docx openpyxl` |
-| FunASR + PyTorch | 语音转写 | 约 3-5GB；`video_script_doctor` 带 `install_asr: true, confirm: true` 可自动装到独立 venv，不污染系统 Python |
+| ffmpeg / ffprobe | 第一次抽音轨或抽帧时（约 200MB 静态包） | `bin\` |
+| python-docx / openpyxl | 第一次导出 docx/xlsx 时（约 10MB） | `venv-render\` |
+| FunASR + PyTorch (CPU) | 第一次语音转写时（约 3-5GB，十分钟上下） | `venv\` |
+
+也可以先跑 `video_script_doctor` 看进度和安装状态；不想让它自动下载，就在设置里写 `autoInstall: false` / `autoInstallAsr: false`，然后自己把 ffmpeg 放进 PATH、把路径写进 `settings.ffmpegPath`。
+
+唯一的硬前提是**本机有 Python 3.10-3.12**（DSH 自带运行时也算），venv 都从它创建。
 
 FunASR 这套是 Paraformer-Large 中文模型 + FSMN-VAD 断句 + CT-Punc 标点，CPU 也能跑，支持热词表和句级时间戳。
 
@@ -77,7 +83,9 @@ FunASR 这套是 Paraformer-Large 中文模型 + FSMN-VAD 断句 + CT-Punc 标�
 | `sceneThreshold` | 0.22 | 越大切点越少 |
 | `minFrames` / `maxFrames` | 8 / 18 | 每集抽帧上下限 |
 | `frameMaxEdge` | 800 | 关键帧最长边像素 |
-| `pipIndex` | 清华镜像 | 装 FunASR 时的 pip 源 |
+| `autoInstall` | true | 缺 ffmpeg / python-docx 时自动装 |
+| `autoInstallAsr` | true | 缺 FunASR 时自动装（约 3-5GB） |
+| `pipIndex` | 清华镜像 | 装依赖时的 pip 源 |
 
 ## 已知限制
 
@@ -92,6 +100,7 @@ FunASR 这套是 Paraformer-Large 中文模型 + FSMN-VAD 断句 + CT-Punc 标�
 ```
 index.js              插件入口：注册 7 个工具 + video-to-script skill
 lib/env.mjs           定位 ffmpeg / python、跑子进程、时间码
+lib/provision.mjs     依赖自举：自动下 ffmpeg、建 venv、装 python-docx / FunASR
 lib/media.mjs         ffprobe、抽音轨、场景切换抽帧
 lib/project.mjs       项目与集数规划
 lib/asr.mjs           FunASR 调用、分集文字稿
@@ -100,7 +109,7 @@ lib/export.mjs        合集与索引
 python/asr_funasr.py  FunASR 转写脚本
 python/render.py      docx / xlsx 渲染
 skills/video-to-script/SKILL.md  给 agent 的工作流说明
-test/                 单测与假 ffmpeg 夹具
+test/                 单测与集成夹具
 ```
 
 跑测试：`node --test "test/*.test.mjs"`（需要 Python 3.10+ 与 python-docx/openpyxl 才能跑导出用例；装了 ffmpeg 时媒体用例会跑真抽帧，没装就自动跳过）

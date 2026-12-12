@@ -20,8 +20,10 @@
 
 ## 依赖与限制
 
-- 必须本机有 ffmpeg / ffprobe；没有的话只报错，不会偷偷降级成固定秒数抽帧。
-- 语音识别需要装饰 FunASR 的独立解释器（约 3-5GB，CPU 可跑）。插件不会自动下载，必须显式确认。
+- 依赖随用随装，都落在 `%DSH_HOME%\video-to-script\` 下：缺 ffmpeg 时下静态包到 `bin\`（约 200MB），缺 python-docx/openpyxl 时建 `venv-render\`（约 10MB），缺 FunASR 时首次转写建 `venv\` 装 torch CPU + funasr（约 3-5GB）。
+- 唯一的硬前提是本机有 Python 3.10-3.12（DSH 自带运行时也算），venv 都从它创建。
+- 下载有 60 秒无数据就换镜像的保护，安装状态写在 `provision.json`，`video_script_doctor` 会把上一次的失败原因读出来。
+- 不想自动下载就在设置里写 `autoInstall: false` / `autoInstallAsr: false`，再把 `ffmpegPath`、`asrPythonPath` 指到自己装好的版本。
 - 画面识别用当前模型的读图能力完成，插件本身不调任何视觉 API，也不上传视频帧。
 - 说话人靠画面推断，群戏与旁白可能标错，没把握时标「男声」「女声」。
 - 不做片源下载、不做字幕烧录、不改剧情。
