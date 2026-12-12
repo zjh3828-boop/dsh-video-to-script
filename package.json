@@ -1,17 +1,21 @@
 {
   "name": "dsh-video-to-script",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": false,
   "type": "module",
   "description": "视频转剧本：ffmpeg 抽音轨与场景切帧、FunASR 逐句转写、画面识别对齐，产出分集文字稿、分集剧本、台词合集、剧本合集 docx 与剧集索引 xlsx。",
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./skills/*": "./skills/*"
   },
   "files": [
     "index.js",
+    "client.js",
+    "ui.js",
+    "build-client.mjs",
     "lib",
     "python",
     "skills",
@@ -32,12 +36,12 @@
     "短剧"
   ],
   "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/zjh3828-boop/dsh-video-to-script.git"
-  },
-  "homepage": "https://github.com/zjh3828-boop/dsh-video-to-script#readme",
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" }
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-settings"]
+    }
   }
 }

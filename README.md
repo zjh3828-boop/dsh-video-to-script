@@ -32,15 +32,26 @@
 
 ## 装法
 
+### 0. 前提
+
+- **DeepSeek Harness**（Desktop 版自带 Python 运行时；没有的话自己装 Python 3.10-3.12）
+- 能联网：首次装依赖要从网上下载
+
 ### 1. 装进 DeepSeek Harness
 
-- 插件市场/本地目录：**设置 > 插件 > 添加插件**，选这个仓库的目录。
-- 或者命令行交给 agent：让它用 `plugin_manager` 的 `install_bundle` 安装这个目录。
-- 装完新开一个会话，`video_script_doctor` 和 `video-to-script` skill 就都在了。
+```bash
+# 在 GitHub 页面上点 Code → Download ZIP 解压，或者
+git clone <页面上给你的仓库地址>
+```
+
+然后：**设置 > 插件 > 添加插件**，选解压/克隆出来那一层目录（里面有 `package.json` 的那层）。
+装完**重启一次 DSH**，设置页和侧边栏才会出现入口。
+
+也可以让 agent 用 `plugin_manager` 的 `install_bundle` 装这个目录。
 
 ### 2. 依赖：插件自己装
 
-装完插件直接用就行，缺什么它自己补（都装在 `%DSH_HOME%\video-to-script\` 下，不污染系统环境）：
+装完直接用，缺什么它自己补（都在 `%DSH_HOME%\video-to-script\` 下，不污染系统环境）：
 
 | 依赖 | 什么时候装 | 装到哪 |
 | --- | --- | --- |
@@ -48,11 +59,29 @@
 | python-docx / openpyxl | 第一次导出 docx/xlsx 时（约 10MB） | `venv-render\` |
 | FunASR + PyTorch (CPU) | 第一次语音转写时（约 3-5GB，十分钟上下） | `venv\` |
 
-也可以先跑 `video_script_doctor` 看进度和安装状态；不想让它自动下载，就在设置里写 `autoInstall: false` / `autoInstallAsr: false`，然后自己把 ffmpeg 放进 PATH、把路径写进 `settings.ffmpegPath`。
-
-唯一的硬前提是**本机有 Python 3.10-3.12**（DSH 自带运行时也算），venv 都从它创建。
+也可以在「设置 > 视频转剧本」里点「立即安装」，或跑 `video_script_doctor` 看状态。不想自动下载就在设置里关 `autoInstall` / `autoInstallAsr`，自己把 ffmpeg 放进 PATH、把路径写进 `settings.ffmpegPath`。
 
 FunASR 这套是 Paraformer-Large 中文模型 + FSMN-VAD 断句 + CT-Punc 标点，CPU 也能跑，支持热词表和句级时间戳。
+
+### 3. 下载后常见的坑
+
+| 现象 | 原因与处理 |
+| --- | --- |
+| 装完看不到入口 | 要重启 DSH；入口是「设置 > 视频转剧本」和「左侧边栏底部按钮」，没有独立页面 |
+| 点安装一直转 | 首次 ffmpeg 约 200MB、FunASR 约 3-5GB；看面板状态或 `%DSH_HOME%\video-to-script\provision.json` |
+| 下载卡住 | 内置 60 秒无数据自动换镜像；还不行就手动下 ffmpeg 写进 `ffmpegPath` |
+| 提示没有 Python | 装 Python 3.10-3.12（勾 Add to PATH），或用 DSH Desktop 自带运行时 |
+| 转写很慢 | CPU 跑 FunASR 一部 70 集剧要几小时，按集跑、别一次全塞进去 |
+| 说话人标错 | 靠画面推断，群戏/旁白会错；没把握的标「男声」「女声」，属于预期 |
+
+## 界面
+
+两个入口，内容一样：
+
+- **设置 → 视频转剧本**：依赖状态三张卡（ffmpeg / python-docx / FunASR），缺什么点「立即安装」，装完自动刷新；下面是项目列表（集数、文字稿进度、剧本进度、是否导出）和一键打开目录。
+- **左侧边栏底部「视频转剧本」按钮**：点开同一个面板（全屏浮层），管理里也能跳回设置页。
+
+面板里还能改：交付根目录、场景切换阈值、每集抽帧上下限、关键帧最长边、热词表、自动安装开关、pip 源。保存后立刻对工具生效。
 
 ## 用法
 
@@ -71,7 +100,7 @@ FunASR 这套是 Paraformer-Large 中文模型 + FSMN-VAD 断句 + CT-Punc 标�
 
 ## 配置
 
-设置存在 `%DSH_HOME%\video-to-script\settings.json`（Windows 默认 `C:\Users\<你>\.dsh\video-to-script\settings.json`），用 `video_script_doctor` 的 `settings` 参数写：
+设置存在 `%DSH_HOME%\video-to-script\settings.json`（没设 `DSH_HOME` 时退回 `%USERPROFILE%\.dsh\video-to-script\settings.json`），用 `video_script_doctor` 的 `settings` 参数写：
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |

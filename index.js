@@ -31,6 +31,7 @@ import {
 import { normalizeEpisodeScript, renderEpisodeScript, SCRIPT_INPUT_SCHEMA, validateEpisodeScript } from './lib/script.mjs'
 import { exportProject } from './lib/export.mjs'
 import { ensureAsrPython, ensureFfmpeg, ensureRenderPython, readState } from './lib/provision.mjs'
+import { panelSnapshot, revealPath, sanitizeSettingsPatch, startInstall } from './lib/panel.mjs'
 
 const PKG = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -585,9 +586,118 @@ function skillContent() {
   }
 }
 
+/* ------------------------------------------------------------- panel routes */
+
+function originAllowed(request) {
+  let origin = null
+  try {
+    origin = request && request.headers ? request.headers.get('origin') : null
+  } catch {
+    origin = null
+  }
+  if (!origin) return true
+  try {
+    return new URL(origin).host === request.headers.get('host')
+  } catch {
+    return false
+  }
+}
+
+function jsonResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  })
+}
+
+async function readJsonBody(req) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > 1024 * 1024) throw new Error('请求体过大')
+    chunks.push(chunk)
+  }
+  const text = Buffer.concat(chunks).toString('utf8') || '{}'
+  return JSON.parse(text)
+}
+
+function sendJson(res, status, payload) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+  res.end(JSON.stringify(payload))
+}
+
+/** 设置页与侧边栏面板用的四个接口。没有 webServer 时静默跳过。 */
+function registerPanelRoutes(ctx) {
+  const web = ctx.get('webServer')
+  if (!web) return
+
+  ctx.effect(() =>
+    web.register({
+      kind: 'exact',
+      path: '/api/video-to-script/status',
+      resource: async (request) => {
+        if (!originAllowed(request)) return jsonResponse({ ok: false, message: 'forbidden origin' }, 403)
+        try {
+          return jsonResponse(await panelSnapshot(readSettings()))
+        } catch (error) {
+          return jsonResponse({ ok: false, message: String(error && error.message ? error.message : error) }, 500)
+        }
+      },
+    }),
+  )
+
+  const post = (path, action) => {
+    ctx.effect(() =>
+      web.register({
+        kind: 'exact',
+        path,
+        handler: async (req, res) => {
+          let origin = null
+          try {
+            origin = req.headers ? req.headers.origin : null
+            if (origin && new URL(origin).host !== req.headers.host) {
+              sendJson(res, 403, { ok: false, message: 'forbidden origin' })
+              return
+            }
+            if (req.method !== 'POST') {
+              sendJson(res, 405, { ok: false, message: 'method not allowed' })
+              return
+            }
+            const body = await readJsonBody(req)
+            sendJson(res, 200, await action(body || {}))
+          } catch (error) {
+            sendJson(res, 200, { ok: false, message: String(error && error.message ? error.message : error) })
+          }
+        },
+      }),
+    )
+  }
+
+  post('/api/video-to-script/settings', async (body) => {
+    const patch = sanitizeSettingsPatch(body)
+    if (!Object.keys(patch).length) return { ok: false, message: '没有可保存的字段' }
+    writeSettings(patch)
+    return panelSnapshot(readSettings(), { force: true })
+  })
+
+  post('/api/video-to-script/install', async (body) => {
+    const target = String(body.target || '')
+    const result = startInstall(target, readSettings(), { force: Boolean(body.force) })
+    return { ok: true, ...result }
+  })
+
+  post('/api/video-to-script/reveal', async (body) => {
+    const result = await revealPath(String(body.path || ''))
+    return result.ok ? { ok: true } : { ok: false, message: result.message }
+  })
+}
+
 /* --------------------------------------------------------------------- apply */
 
 export function apply(ctx, config = {}) {
+  registerPanelRoutes(ctx)
+
   const tools = [
     {
       name: 'video_script_doctor',
