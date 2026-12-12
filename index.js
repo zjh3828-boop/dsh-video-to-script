@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -227,6 +227,13 @@ async function doctor(args) {
   lines.push(`设置文件：\`${settingsPath()}\``)
   lines.push(`默认交付根目录：\`${defaultOutputRoot(settings)}\``)
   lines.push(`自动安装：ffmpeg / docx 依赖 ${settings.autoInstall === false ? '关' : '开'}，FunASR ${settings.autoInstallAsr === false ? '关' : '开'}`)
+  lines.push(
+    `面板接口：${
+      panelRoutes.registered.length
+        ? `已注册 ${panelRoutes.registered.length}/4（${panelRoutes.mode === 'late' ? '延迟补注册' : '启动时注册'}）`
+        : `没注册上（${panelRoutes.mode}；webServer 不可用？看 ${routesLogPath()}）`
+    }`,
+  )
   lines.push('')
   lines.push('设置里没写的字段可以带 settings 参数一次写进去，例如 settings.ffmpegPath、settings.hotwords、settings.autoInstallAsr。')
 
@@ -238,6 +245,7 @@ async function doctor(args) {
       outputRoot: defaultOutputRoot(settings),
       funasrReady: Boolean(checks.find((item) => item.name === 'funasr' && item.ok)),
       provision: state,
+      panelRoutes: { ...panelRoutes, log: routesLogPath() },
     },
     lines.join('\n'),
   )
@@ -643,26 +651,105 @@ function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload))
 }
 
-/** 设置页与侧边栏面板用的四个接口。没有 webServer 时静默跳过。 */
-function registerPanelRoutes(ctx) {
-  let web = null
+/** 面板接口的注册状态，doctor 会把它回出来，排查用。 */
+const panelRoutes = {
+  registered: [],
+  attempts: 0,
+  lastError: '',
+  mode: 'pending',
+  readyAt: '',
+}
+
+function routesLogPath() {
+  const home = process.env.DSH_HOME || path.join(process.env.USERPROFILE || '', '.dsh')
+  return path.join(home, 'video-to-script', 'routes.log')
+}
+
+function logRoutes(message) {
+  panelRoutes.lastError = /失败|错误|不可用/.test(message) ? message : panelRoutes.lastError
   try {
-    web = ctx.get('webServer')
+    const file = routesLogPath()
+    ensureDir(path.dirname(file))
+    appendFileSync(file, `${new Date().toISOString()} ${message}\n`, 'utf8')
   } catch {
-    web = null
-  }
-  if (!web) return
-  try {
-    registerRoutesWith(web, ctx)
-  } catch (error) {
-    // 面板接口挂了也不能拖垮工具注册
-    console.warn(`[video-to-script] 面板接口注册失败：${error && error.message ? error.message : error}`)
+    /* 日志写不了不影响功能 */
   }
 }
 
-function registerRoutesWith(web, ctx) {
-  ctx.effect(() =>
-    web.register({
+/**
+ * 设置页与侧边栏面板用的四个接口。
+ * webServer 不一定在 apply 那一刻就可用（插件加载顺序），所以先试一次，没等到就短轮询补注册。
+ * 注册结果写进 video-to-script/routes.log，doctor 会显示。
+ */
+function registerPanelRoutes(ctx) {
+  const routes = buildPanelRoutes()
+  const disposers = []
+  let timer = null
+  let attempts = 0
+  let done = false
+
+  const tryInstall = () => {
+    if (done) return true
+    let web = null
+    try {
+      web = ctx.get('webServer')
+    } catch {
+      web = null
+    }
+    if (!web) return false
+    for (const route of routes) {
+      try {
+        disposers.push(web.register(route))
+        panelRoutes.registered.push(route.path)
+        logRoutes(`registered ${route.path}`)
+      } catch (error) {
+        logRoutes(`register failed ${route.path}: ${error && error.message ? error.message : error}`)
+      }
+    }
+    done = true
+    panelRoutes.mode = attempts ? 'late' : 'direct'
+    panelRoutes.readyAt = new Date().toISOString()
+    return true
+  }
+
+  ctx.effect(() => {
+    if (!tryInstall()) {
+      timer = setInterval(() => {
+        attempts += 1
+        panelRoutes.attempts = attempts
+        if (tryInstall()) {
+          clearInterval(timer)
+          timer = null
+          logRoutes(`webServer 延迟可用，第 ${attempts} 次重试注册成功`)
+        } else if (attempts >= 150) {
+          clearInterval(timer)
+          timer = null
+          panelRoutes.mode = 'unavailable'
+          logRoutes('webServer 60 秒内一直不可用，面板接口没注册上')
+        }
+      }, 400)
+      if (typeof timer.unref === 'function') timer.unref()
+    }
+    return () => {
+      if (timer) clearInterval(timer)
+      timer = null
+      done = false
+      for (const dispose of disposers.splice(0)) {
+        try {
+          dispose()
+        } catch {
+          /* 忽略 */
+        }
+      }
+      panelRoutes.registered.length = 0
+    }
+  })
+}
+
+/** 四个接口的定义，跟注册分开，方便测试和延后注册。 */
+function buildPanelRoutes() {
+  return [
+    {
       kind: 'exact',
       path: '/api/video-to-script/status',
       resource: async (request) => {
@@ -673,54 +760,49 @@ function registerRoutesWith(web, ctx) {
           return jsonResponse({ ok: false, message: String(error && error.message ? error.message : error) }, 500)
         }
       },
+    },
+    postRoute('/api/video-to-script/settings', async (body) => {
+      const patch = sanitizeSettingsPatch(body)
+      if (!Object.keys(patch).length) return { ok: false, message: '没有可保存的字段' }
+      writeSettings(patch)
+      return panelSnapshot(readSettings(), { force: true })
     }),
-  )
-
-  const post = (path, action) => {
-    ctx.effect(() =>
-      web.register({
-        kind: 'exact',
-        path,
-        handler: async (req, res) => {
-          let origin = null
-          try {
-            origin = req.headers ? req.headers.origin : null
-            if (origin && new URL(origin).host !== req.headers.host) {
-              sendJson(res, 403, { ok: false, message: 'forbidden origin' })
-              return
-            }
-            if (req.method !== 'POST') {
-              sendJson(res, 405, { ok: false, message: 'method not allowed' })
-              return
-            }
-            const body = await readJsonBody(req)
-            sendJson(res, 200, await action(body || {}))
-          } catch (error) {
-            sendJson(res, 200, { ok: false, message: String(error && error.message ? error.message : error) })
-          }
-        },
-      }),
-    )
-  }
-
-  post('/api/video-to-script/settings', async (body) => {
-    const patch = sanitizeSettingsPatch(body)
-    if (!Object.keys(patch).length) return { ok: false, message: '没有可保存的字段' }
-    writeSettings(patch)
-    return panelSnapshot(readSettings(), { force: true })
-  })
-
-  post('/api/video-to-script/install', async (body) => {
-    const target = String(body.target || '')
-    const result = startInstall(target, readSettings(), { force: Boolean(body.force) })
-    return { ok: true, ...result }
-  })
-
-  post('/api/video-to-script/reveal', async (body) => {
-    const result = await revealPath(String(body.path || ''), { create: Boolean(body.create) })
-    return result.ok ? { ok: true, path: result.path } : { ok: false, message: result.message }
-  })
+    postRoute('/api/video-to-script/install', async (body) => {
+      const target = String(body.target || '')
+      const result = startInstall(target, readSettings(), { force: Boolean(body.force) })
+      return { ok: true, ...result }
+    }),
+    postRoute('/api/video-to-script/reveal', async (body) => {
+      const result = await revealPath(String(body.path || ''), { create: Boolean(body.create) })
+      return result.ok ? { ok: true, path: result.path } : { ok: false, message: result.message }
+    }),
+  ]
 }
+
+function postRoute(pathname, action) {
+  return {
+    kind: 'exact',
+    path: pathname,
+    handler: async (req, res) => {
+      try {
+        const origin = req.headers ? req.headers.origin : null
+        if (origin && new URL(origin).host !== req.headers.host) {
+          sendJson(res, 403, { ok: false, message: 'forbidden origin' })
+          return
+        }
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { ok: false, message: 'method not allowed' })
+          return
+        }
+        const body = await readJsonBody(req)
+        sendJson(res, 200, await action(body || {}))
+      } catch (error) {
+        sendJson(res, 200, { ok: false, message: String(error && error.message ? error.message : error) })
+      }
+    },
+  }
+}
+
 
 /* --------------------------------------------------------------------- apply */
 

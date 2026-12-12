@@ -117,3 +117,27 @@ test('跨站 origin 被挡', async () => {
   const get = await callGet('/api/video-to-script/status')
   assert.equal(get.status, 200)
 })
+
+test('webServer 晚到也能补注册（真实环境里插件常常先加载）', async () => {
+  const late = new Map()
+  let available = null
+  const lateCtx = {
+    get: (name) => (name === 'webServer' ? available : undefined),
+    effect: (fn) => {
+      const disposer = fn()
+      return typeof disposer === 'function' ? disposer : () => {}
+    },
+    tools: { register: () => () => {} },
+  }
+  apply(lateCtx, {})
+  assert.equal(late.size, 0, '一开始没有 webServer，不该注册')
+
+  available = {
+    register: (route) => {
+      late.set(route.path, route)
+      return () => late.delete(route.path)
+    },
+  }
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  assert.equal(late.size, 4, `补注册后应有 4 个接口，实际 ${late.size}`)
+})

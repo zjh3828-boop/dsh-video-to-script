@@ -106,6 +106,12 @@ async function vtsFetch(path, body) {
     ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
     : { method: 'GET', headers: { accept: 'application/json' } }
   const response = await fetch(VTS_API + path, options)
+  if (response.status === 404) {
+    throw new Error('面板接口没注册上（HTTP 404）：重启一次 DSH 即可；还不行就看 %DSH_HOME%\\video-to-script\\routes.log，或让我查 video_script_doctor 的「面板接口」一行。')
+  }
+  if (response.status === 401) {
+    throw new Error('面板接口要求登录态（HTTP 401）：请在这个 DSH 窗口里打开面板，不要用外部浏览器直接访问。')
+  }
   const data = await response.json().catch(() => ({}))
   if (!response.ok || data.ok === false) throw new Error(data.message || `HTTP ${response.status}`)
   return data
