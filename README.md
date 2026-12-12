@@ -135,7 +135,7 @@ FunASR 这套是 Paraformer-Large 中文模型 + FSMN-VAD 断句 + CT-Punc 标�
 | `pythonPath` | DSH 自带 python | 生成 docx/xlsx |
 | `hotwords` | 空 | 人名、地名、专有名词 |
 | `sceneThreshold` | 0.22 | 越大切点越少 |
-| `minFrames` / `maxFrames` | 12 / 36 | 每集抽帧上下限（100 秒竖屏短剧实测 57 个切点：36 帧覆盖约六成，要全切点填 57） |
+| `minFrames` / `maxFrames` | 8 / 18 | 每集抽帧上下限（原提示词规范）；100 秒竖屏短剧切点密，面板可一键切「密集模式 12 / 36」 |
 | `frameMaxEdge` | 800 | 关键帧最长边像素 |
 | `autoInstall` | true | 缺 ffmpeg / python-docx 时自动装 |
 | `autoInstallAsr` | true | 缺 FunASR 时自动装（约 3-5GB） |
