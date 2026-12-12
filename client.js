@@ -112,8 +112,9 @@ async function vtsFetch(path, body) {
 }
 
 function DepCard(props) {
-  const { dep, running, busy, onInstall, onReopen, kicker, fallback } = props
+  const { dep, running, busy, onInstall, onReopen, kicker, fallback, hint, allowReinstall } = props
   const ok = dep && dep.ok
+  const showReopen = ok && allowReinstall !== false
   return h(
     'div',
     { style: S.card },
@@ -122,12 +123,14 @@ function DepCard(props) {
         h('span', { style: { fontWeight: 600, fontSize: 13 } }, kicker),
         h(StatusBadge, { ok, running }),
       ),
-      h('button', {
-        type: 'button',
-        style: busy || running ? { ...S.button, opacity: 0.5, cursor: 'default' } : S.link,
-        disabled: busy || running,
-        onClick: () => (ok ? onReopen && onReopen() : onInstall()),
-      }, ok ? '重新安装' : '立即安装'),
+      ok && !showReopen
+        ? null
+        : h('button', {
+          type: 'button',
+          style: busy || running ? { ...S.button, opacity: 0.5, cursor: 'default' } : S.link,
+          disabled: busy || running,
+          onClick: () => (ok ? onReopen && onReopen() : onInstall()),
+        }, ok ? '重新安装' : '立即安装'),
     ),
     h('div', { style: { marginTop: 8, fontSize: 12, color: C.dim, lineHeight: '18px' } }, ok ? fallback : (props.hint || '')),
     dep && dep.path ? h('div', { style: S.path }, dep.path) : null,
@@ -277,6 +280,7 @@ function VtsPanel(props) {
           running: running('asr'),
           busy: busy === 'asr',
           onInstall: () => install('asr'),
+          allowReinstall: false,
           fallback: 'Paraformer-Large + FSMN-VAD + CT-Punc，句级时间戳',
           hint: '缺它转不了文字，torch CPU 约 3-5GB，十分钟上下',
         }),

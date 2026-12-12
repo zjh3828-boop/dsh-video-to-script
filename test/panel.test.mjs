@@ -76,10 +76,20 @@ test('reveal 不存在的路径返回失败，不抛异常', async () => {
   assert.equal(result.ok, false)
 })
 
-test('reveal 带 create 时先把交付目录建出来', async () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vts-reveal-'))
-  const target = path.join(root, '视频转剧本')
-  const result = await revealPath(target, { create: true })
-  assert.equal(result.ok, true)
-  assert.equal(existsSync(target), true)
+test('reveal 只允许交付目录和插件数据目录', async () => {
+  const outside = await revealPath(path.join(tmpdir(), 'vts-outside-12345'), { create: true })
+  assert.equal(outside.ok, false)
+  assert.match(outside.message, /只允许打开/)
+
+  const previous = process.env.DSH_HOME
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'vts-home-'))
+  process.env.DSH_HOME = fakeHome
+  try {
+    const target = path.join(fakeHome, 'video-to-script', '交付目录')
+    const result = await revealPath(target, { create: true })
+    assert.equal(result.ok, true)
+    assert.equal(existsSync(target), true)
+  } finally {
+    process.env.DSH_HOME = previous
+  }
 })

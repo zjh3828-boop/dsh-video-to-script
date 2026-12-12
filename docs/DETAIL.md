@@ -12,11 +12,11 @@
 对话里调工具，或直接说「把这条视频转成剧本」，由 `video-to-script` skill 带流程：
 
 1. `video_script_doctor` 查环境（第一次必跑）。
-2. `video_script_init` 建项目，拿 `root`。
-3. `video_script_media` 抽音轨与关键帧。
+2. `video_script_init` 建项目，拿 `root`。集数不设上限；只想做一部分就带 `only`（`"5-10"`、`"1,3,7"`、`"1-10,20-30"`），选中的集保持原集号。
+3. `video_script_media` 抽音轨与关键帧（`episodes` 也认 `"5-10"` 写法，可分批跑）。
 4. `video_script_transcribe` 逐句转写。
 5. 逐帧读图，把画面信息写成该集的 `scenes`，交给 `video_script_write`。
-6. `video_script_export` 出交付物。
+6. `video_script_export` 出交付物，并跑一遍交付前自查（集数、集名、人物名近形、台词出处），结果写进 `work/audit.json` 和还原说明。
 
 ## 依赖与限制
 

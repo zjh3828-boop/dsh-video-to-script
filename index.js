@@ -24,6 +24,7 @@ import {
   episodeState,
   findEpisode,
   loadProject,
+  parseEpisodeSelection,
   projectDirs,
   sanitizeName,
   saveProject,
@@ -66,10 +67,10 @@ const PROJECT_PARAM = {
 }
 
 const EPISODES_PARAM = {
-  description: '要处理的集：集号数组，或 "all"。默认 "all"。',
+  description: '要处理的集：集号数组 [5,9]、区间写法 "5-10" / "1-10,20-30"，或 "all"。默认 "all"。',
   oneOf: [
     { type: 'array', items: { type: 'number' } },
-    { type: 'string', enum: ['all'] },
+    { type: 'string' },
   ],
 }
 
@@ -102,12 +103,11 @@ function textResult() {
 
 function pickEpisodes(project, spec) {
   const all = project.episodes.map((episode) => episode.no)
-  if (spec === undefined || spec === null || spec === 'all') return all
-  const list = (Array.isArray(spec) ? spec : [spec]).map(Number).filter((no) => Number.isFinite(no))
-  if (!list.length) return all
-  const unknown = list.filter((no) => !all.includes(no))
-  if (unknown.length) throw new Error(`项目里没有第 ${unknown.join('、')} 集（共 ${all.length} 集）。`)
-  return list
+  const wanted = parseEpisodeSelection(spec)
+  if (!wanted) return all
+  const unknown = wanted.filter((no) => !all.includes(no))
+  if (unknown.length) throw new Error(`项目里没有第 ${unknown.join('、')} 集（项目共 ${all.length} 集）。`)
+  return wanted
 }
 
 async function withContext(config, work) {
@@ -260,6 +260,7 @@ async function init(args, config) {
     const outputRoot = expandHome(String(args.outputRoot || settings.outputRoot || '')) || defaultOutputRoot(settings)
     const segments = Array.isArray(args.segments) ? args.segments : []
     const episodeCount = Number(args.episodes) || 0
+    const only = args.only != null && args.only !== '' ? args.only : null
 
     const existing = path.join(path.resolve(outputRoot), sanitizeName(name))
     if (exists(path.join(existing, 'project.json'))) {
@@ -272,7 +273,7 @@ async function init(args, config) {
           `项目目录：\`${reused.root}\``,
           `集数：${reused.episodes.length}（已有 project.json，没有重建，之前的进度和设定都在）`,
           '',
-          '要继续就 `video_script_status` 看进度，或直接 `video_script_media`。',
+          '要继续就 `video_script_status` 看进度，或直接 `video_script_media`。要换选集就换个剧名，或先删掉这个项目目录。',
         ].join('\n'),
       )
     }
@@ -284,14 +285,17 @@ async function init(args, config) {
       ffprobe: ffmpeg ? ffmpeg.ffprobe : null,
       episodeCount,
       segments,
+      only,
     })
 
+    const numbers = project.episodes.map((episode) => episode.no)
+    const compact = numbers.length > 12 ? `${numbers.slice(0, 6).join('、')}…第${numbers[numbers.length - 1]}集` : numbers.map((no) => `第${no}集`).join('、')
     const lines = [
       `## 建好项目：${project.name}`,
       '',
       `项目目录：\`${project.root}\``,
       `源：\`${project.source.path}\`（${project.source.kind === 'folder' ? '文件夹' : '单个视频'}）`,
-      `集数：${project.episodes.length}`,
+      `集数：${project.episodes.length}（${compact}）`,
       '',
       '| 集 | 源文件 | 起点 | 时长 |',
       '| --- | --- | --- | --- |',
@@ -514,7 +518,7 @@ async function exportTool(args, config) {
       meta: args.meta && typeof args.meta === 'object' ? args.meta : undefined,
     })
     saveProject(project)
-    const dirs = projectDirs(project)
+    const audit = result.audit || { issues: [], missing: [], duplicates: [], suspiciousTotal: 0, lineCount: 0, matched: 0 }
     const lines = [
       '## 交付物已生成',
       '',
@@ -522,9 +526,21 @@ async function exportTool(args, config) {
       '',
       `共 ${result.stats.episodes} 集、${result.stats.lines} 句台词。`,
     ]
-    if (!exists(path.join(dirs.scripts))) lines.push('', '还没产出分集剧本，先跑 video_script_write。')
+    if (audit.issues && audit.issues.length) {
+      lines.push('', '## 自查结果（要处理就改完再导一次）', '')
+      for (const issue of audit.issues) lines.push(`- ${issue.message}`)
+      if (audit.suspicious && audit.suspicious.length) {
+        lines.push('', '前几句原文对不上的台词：')
+        for (const item of audit.suspicious.slice(0, 8)) {
+          lines.push(`- 第${item.ep}集 ${item.scene}（相似度 ${item.score}）：${item.text}`)
+        }
+        lines.push('', '明细在 `work/audit.json`。')
+      }
+    } else {
+      lines.push('', '自查：集数齐、集名不重、台词都能在转写里找到出处。')
+    }
     lines.push('', '交付前按提示词第六节自查：集数齐、集名不重、场次号和集数对应、每场有时间码、台词能回查原文、docx/xlsx 能打开。')
-    return ok({ written: result.written, stats: result.stats }, lines.join('\n'))
+    return ok({ written: result.written, stats: result.stats, audit }, lines.join('\n'))
   })
 }
 
@@ -734,6 +750,7 @@ export function apply(ctx, config = {}) {
       name: 'video_script_init',
       description: [
         '建一个视频转剧本项目：给一个视频文件夹（一集一个文件，按文件名自然排序）或单个视频文件，得到项目目录和集数计划。',
+        '集数不设上限（85 集、200 集都行）；只想做一部分就用 only 选：only: "5-10" 或 "1,3,7" 或 "1-10,20-30"，选中的集保持原集号。',
         '单个视频要拆成多集时给 episodes（按时长均分）或 segments（给每段起止）。',
         '项目目录里会新建 <剧名>_分集文字稿/、<剧名>_分集剧本/、episodes/ 三个位置。同名项目已存在会直接复用。',
       ].join(''),
@@ -742,7 +759,11 @@ export function apply(ctx, config = {}) {
         properties: {
           name: { type: 'string', description: '剧名，也是项目目录名。' },
           source: { type: 'string', description: '视频文件夹或视频文件的绝对路径。' },
-          episodes: { type: 'number', description: '单个视频要拆几集（按时长均分）；文件夹方式不用填。' },
+          only: {
+            type: 'string',
+            description: '只做其中几集：\"5-10\"、\"1,3,7\"、\"1-10,20-30\"。不填就全做。集号按源文件自然排序后的顺序；选中的集保持原集号，不重新编号。',
+          },
+          episodes: { type: 'number', description: '单个视频要拆几集（按时长均分）；文件夹方式不用填。集数不设上限。' },
           segments: {
             type: 'array',
             description: '单个视频要按给定起止切时用：[{start:"00:00:00", end:"00:02:10"}]。',

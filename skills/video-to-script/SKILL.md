@@ -23,7 +23,7 @@ whenToUse: 用户要「视频转剧本」「把这条短剧还原成剧本」「
 
 ## 流水线（每一步都是一个工具调用）
 
-1. `video_script_init`：`name` 剧名，`source` 视频文件夹（一集一个文件）或单个视频。单个视频拆多集用 `episodes`（按时长均分）或 `segments`（精确起止）。返回 `root`，后面所有调用都用这个 `root`。
+1. `video_script_init`：`name` 剧名，`source` 视频文件夹（一集一个文件）或单个视频。单个视频拆多集用 `episodes`（按时长均分）或 `segments`（精确起止）。**集数不设上限**；只想做一部分就用 `only`：`"5-10"`、`"1,3,7"`、`"1-10,20-30"`，选中的集保持原集号。返回 `root`，后面所有调用都用这个 `root`。后续工具也能用 `episodes: "5-10"` 只处理其中几集。
 2. `video_script_media`：抽 16k 单声道音轨 + 按场景切换抽关键帧。一集 8-18 帧，文件名是时间码。
 3. `video_script_transcribe`：FunASR 逐句转写，出 `transcript.json` 和 `分集文字稿/第N集.txt`。人名地名先给 `hotwords`。
 4. **逐帧看画面**（你自己的活，没有工具代劳）：对每集 `frames/index.json` 里的每张图调 `read_image`，把下面六项记成一句话：
