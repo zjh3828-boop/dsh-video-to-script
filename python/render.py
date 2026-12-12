@@ -1,16 +1,18 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""把 book-spec.json 渲染成交付物：剧本合集.docx + 剧集索引.xlsx。
+"""把 book-spec.json 渲染成剧本合集.docx + 剧集索引.xlsx；把 notes-spec.json 渲染成还原说明.docx。
 
 用法：
   python render.py --spec work/book-spec.json --docx 剧本合集.docx --xlsx 剧集索引.xlsx
+  python render.py --notes work/notes-spec.json --out-notes 还原说明.docx
 
-依赖：python-docx、openpyxl（DSH 自带运行时里都有）。
+依赖：python-docx、openpyxl。
 """
 
 import argparse
 import json
 import os
+import re
 import sys
 from datetime import date
 
@@ -26,6 +28,8 @@ from openpyxl.utils import get_column_letter
 
 EAST_ASIA = "宋体"
 EAST_ASIA_HEAD = "黑体"
+SCENE_HEAD = re.compile(r"^\d+-\d+\u3000")
+ACTION_LINE = re.compile(r"^△ ")
 
 
 def set_run_font(run, size=None, bold=None, name=EAST_ASIA):
@@ -74,10 +78,9 @@ def add_paragraph(doc, text, size=10.5, bold=False, align=None, space_after=0, f
     return paragraph
 
 
-def add_heading(doc, text, size=16, align=None, space_before=12, space_after=10):
+def add_section_title(doc, text, size=16, space_before=14, space_after=10):
     paragraph = doc.add_paragraph()
-    if align is not None:
-        paragraph.alignment = align
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
     paragraph.paragraph_format.space_before = Pt(space_before)
     paragraph.paragraph_format.space_after = Pt(space_after)
     paragraph.paragraph_format.keep_with_next = True
@@ -112,6 +115,28 @@ def add_table(doc, headers, rows, widths=None):
     return table
 
 
+def page_break(doc):
+    doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+
+
+def docx_body_line(line):
+    """正文行在 docx 里的排法：场次头用半角空格，动作行缩进两个空格。"""
+    if SCENE_HEAD.match(line):
+        return line.replace("\u3000", " ")
+    if ACTION_LINE.match(line):
+        return "  " + line
+    return line
+
+
+def meta_line(spec):
+    parts = []
+    if spec.get("genre"):
+        parts.append("类型：%s" % spec["genre"])
+    parts.append("总集数：%d" % spec.get("episodeCount", 0))
+    parts.append("总时长：%s" % (spec.get("duration") or "—"))
+    return " ｜ ".join(parts)
+
+
 def build_docx(spec, out_path):
     doc = Document()
     section = doc.sections[0]
@@ -126,24 +151,25 @@ def build_docx(spec, out_path):
     set_style_font(doc, "Heading 1", 16, name=EAST_ASIA_HEAD, bold=True)
     set_style_font(doc, "Heading 2", 13, name=EAST_ASIA_HEAD, bold=True)
 
-    total = len(spec.get("episodes", []))
+    episodes = spec.get("episodes", [])
+
     # 封面
-    for _ in range(4):
+    for _ in range(3):
         add_paragraph(doc, "", space_after=0)
-    add_paragraph(doc, spec.get("name") or "未命名剧集", size=28, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=18)
-    add_paragraph(doc, "还原剧本合集", size=15, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=6)
-    add_paragraph(doc, "共 %d 集" % total, size=11, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=6)
+    add_paragraph(doc, "《%s》" % (spec.get("name") or "未命名剧集"), size=26, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=16)
+    add_paragraph(doc, "全 %d 集 分集剧本" % len(episodes), size=15, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=8)
     add_paragraph(
         doc,
-        "生成日期：%s" % (spec.get("generatedAt") or date.today().isoformat()),
+        "（画面关键帧识别人物·场景·动作 ＋ 语音转写台词，逐集对齐还原）",
         size=10.5,
         align=WD_ALIGN_PARAGRAPH.CENTER,
-        space_after=0,
+        space_after=8,
     )
-    doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+    add_paragraph(doc, meta_line(spec), size=10.5, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=8)
+    add_paragraph(doc, "生成时间：%s" % (spec.get("generatedAt") or date.today().isoformat()), size=10.5, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=0)
 
     # 剧情简介
-    add_heading(doc, "剧情简介", size=16, align=WD_ALIGN_PARAGRAPH.CENTER)
+    add_section_title(doc, "剧情简介")
     logline = spec.get("logline") or ""
     synopsis = spec.get("synopsis") or ""
     if logline:
@@ -162,42 +188,43 @@ def build_docx(spec, out_path):
             line=1.4,
         )
 
-    # 人物表
-    add_heading(doc, "人物表", size=16, align=WD_ALIGN_PARAGRAPH.CENTER)
+    # 主要人物
+    add_section_title(doc, "主要人物")
     cast = spec.get("cast") or []
     if cast:
-        add_table(doc, ["人物", "设定与外形"], [[item.get("name", ""), item.get("note", "")] for item in cast], widths=[3.2, 12.0])
+        add_table(
+            doc,
+            ["人物", "出场集数", "首次出场", "末次出场"],
+            [[item.get("name", ""), item.get("episodes", 0), "第%d集" % item.get("first", 0), "第%d集" % item.get("last", 0)] for item in cast],
+            widths=[5.0, 3.2, 3.2, 3.2],
+        )
     else:
-        add_paragraph(doc, "（待补：可在导出时通过 meta.cast 写入）", size=10.5, align=WD_ALIGN_PARAGRAPH.CENTER)
+        add_paragraph(doc, "（待补：先写完分集剧本，人物表按出场自动统计）", size=10.5, align=WD_ALIGN_PARAGRAPH.CENTER)
 
     # 分集目录
-    add_heading(doc, "分集目录", size=16, align=WD_ALIGN_PARAGRAPH.CENTER)
-    rows = []
-    for episode in spec.get("episodes", []):
-        rows.append([
-            "第%d集" % episode.get("no", 0),
-            episode.get("title", ""),
-            "%d 场" % episode.get("scenes", 0),
-            "%d 字" % episode.get("lineChars", 0),
-            (episode.get("summary") or "").replace("\n", " "),
-        ])
-    if rows:
-        add_table(doc, ["集数", "集名", "场次", "台词量", "本集梗概"], rows, widths=[2.2, 3.4, 1.6, 1.8, 8.4])
+    add_section_title(doc, "分集目录")
+    for episode in episodes:
+        summary = (episode.get("summary") or "").replace("\n", " ")
+        add_paragraph(doc, "第%d集 %s — %s" % (episode.get("no", 0), episode.get("title", ""), summary), size=10.5, space_after=3, line=1.3)
 
     # 正文
-    doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
-    add_heading(doc, "正文", size=18, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=0)
-    episodes = spec.get("episodes", [])
+    page_break(doc)
     for index, episode in enumerate(episodes):
         if index:
-            doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
-        title = "第%d集　%s" % (episode.get("no", 0), episode.get("title", ""))
-        add_heading(doc, title, size=14, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=0, space_after=8)
+            page_break(doc)
+        paragraph = doc.add_paragraph()
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        paragraph.paragraph_format.space_before = Pt(0)
+        paragraph.paragraph_format.space_after = Pt(8)
+        run = paragraph.add_run("第%d集 %s" % (episode.get("no", 0), episode.get("title", "")))
+        set_run_font(run, size=14, bold=True, name=EAST_ASIA_HEAD)
         for line in str(episode.get("text") or "").splitlines():
             text = line.rstrip()
             if not text.strip():
                 continue
-            add_paragraph(doc, text, size=10.5, space_after=2, line=1.35)
+            if re.match(r"^第\d+集", text):
+                continue
+            add_paragraph(doc, docx_body_line(text), size=10.5, space_after=2, line=1.35)
 
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
     doc.save(out_path)
@@ -226,20 +253,17 @@ def style_sheet(worksheet, headers, rows, widths):
             cell.border = BORDER
     for index, width in enumerate(widths, start=1):
         worksheet.column_dimensions[get_column_letter(index)].width = width
-    worksheet.freeze_panes = "A2"
-    if worksheet.max_row >= 1:
-        worksheet.auto_filter.ref = "A1:%s%d" % (get_column_letter(len(headers)), worksheet.max_row)
 
 
 def build_xlsx(spec, out_path):
     book = Workbook()
     sheet = book.active
-    sheet.title = "剧集索引"
-    headers = ["集数", "集名", "场次数", "场景", "出场人物", "本集梗概", "结尾钩子", "台词字数"]
+    sheet.title = "分集索引"
+    headers = ["集数", "集名", "场次数", "场景地点", "出场人物", "本集梗概", "结尾钩子", "台词字数"]
     rows = []
     for episode in spec.get("episodes", []):
         rows.append([
-            "第%d集" % episode.get("no", 0),
+            episode.get("no", 0),
             episode.get("title", ""),
             episode.get("scenes", 0),
             "、".join(episode.get("places") or []),
@@ -248,44 +272,83 @@ def build_xlsx(spec, out_path):
             episode.get("hook", ""),
             episode.get("lineChars", 0),
         ])
-    style_sheet(sheet, headers, rows, [8, 14, 8, 26, 22, 32, 26, 9])
+    style_sheet(sheet, headers, rows, [6, 16, 8, 26, 28, 70, 40, 10])
 
-    lines = book.create_sheet("全部台词")
-    line_headers = ["集数", "场次", "时间码", "人物", "类型", "台词"]
+    lines = book.create_sheet("台词全文")
+    line_headers = ["集数", "起", "止", "台词"]
     line_rows = []
     for row in spec.get("lines", []):
-        kind = row.get("kind") or "line"
-        label = {"os": "内心独白", "vo": "画外音"}.get(kind, "台词")
         line_rows.append([
-            "第%d集" % row.get("ep", 0),
-            row.get("scene", ""),
-            row.get("time", ""),
-            row.get("speaker", ""),
-            label,
+            row.get("ep", 0),
+            row.get("start", ""),
+            row.get("end", ""),
             row.get("text", ""),
         ])
-    style_sheet(lines, line_headers, line_rows, [8, 10, 24, 14, 10, 60])
+    style_sheet(lines, line_headers, line_rows, [6, 8, 8, 90])
 
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
     book.save(out_path)
     return out_path
 
 
+def build_notes_docx(spec, out_path):
+    doc = Document()
+    section = doc.sections[0]
+    section.page_height = Cm(29.7)
+    section.page_width = Cm(21.0)
+    section.left_margin = Cm(2.6)
+    section.right_margin = Cm(2.6)
+    section.top_margin = Cm(2.4)
+    section.bottom_margin = Cm(2.4)
+    set_style_font(doc, "Normal", 10.5)
+
+    add_paragraph(doc, spec.get("title") or "还原说明", size=18, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=6)
+    add_paragraph(doc, "生成时间：%s" % (spec.get("generatedAt") or ""), size=10.5, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=14)
+
+    for block in spec.get("sections", []):
+        add_section_title(doc, block.get("heading", ""), size=13, space_before=12, space_after=6)
+        for item in block.get("items", []):
+            add_paragraph(doc, "· %s" % item, size=10.5, space_after=3, line=1.4)
+        table = block.get("table")
+        if table and len(table) > 1:
+            add_table(doc, table[0], table[1:], widths=None)
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
+    doc.save(out_path)
+    return out_path
+
+
 def main():
-    parser = argparse.ArgumentParser(description="渲染剧本合集 docx 与剧集索引 xlsx")
-    parser.add_argument("--spec", required=True)
-    parser.add_argument("--docx", required=True)
-    parser.add_argument("--xlsx", required=True)
+    parser = argparse.ArgumentParser(description="渲染剧本合集、剧集索引与还原说明")
+    parser.add_argument("--spec", help="book-spec.json")
+    parser.add_argument("--docx", help="剧本合集.docx 输出")
+    parser.add_argument("--xlsx", help="剧集索引.xlsx 输出")
+    parser.add_argument("--notes", help="notes-spec.json")
+    parser.add_argument("--out-notes", help="还原说明.docx 输出")
     args = parser.parse_args()
 
-    if not os.path.isfile(args.spec):
-        raise SystemExit("找不到 spec：%s" % args.spec)
-    with open(args.spec, "r", encoding="utf-8") as handle:
-        spec = json.load(handle)
+    done = {}
+    if args.spec and args.docx and args.xlsx:
+        if not os.path.isfile(args.spec):
+            raise SystemExit("找不到 spec：%s" % args.spec)
+        with open(args.spec, "r", encoding="utf-8") as handle:
+            spec = json.load(handle)
+        build_docx(spec, args.docx)
+        build_xlsx(spec, args.xlsx)
+        done["docx"] = args.docx
+        done["xlsx"] = args.xlsx
+        done["episodes"] = len(spec.get("episodes", []))
+    if args.notes and args.out_notes:
+        if not os.path.isfile(args.notes):
+            raise SystemExit("找不到 notes spec：%s" % args.notes)
+        with open(args.notes, "r", encoding="utf-8") as handle:
+            notes = json.load(handle)
+        build_notes_docx(notes, args.out_notes)
+        done["notes"] = args.out_notes
+    if not done:
+        raise SystemExit("没有可做的事：给 --spec/--docx/--xlsx 或 --notes/--out-notes")
 
-    build_docx(spec, args.docx)
-    build_xlsx(spec, args.xlsx)
-    print(json.dumps({"ok": True, "docx": args.docx, "xlsx": args.xlsx, "episodes": len(spec.get("episodes", []))}, ensure_ascii=False))
+    print(json.dumps({"ok": True, **done}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

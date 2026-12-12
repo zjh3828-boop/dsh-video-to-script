@@ -419,7 +419,7 @@ async function transcribeTool(args, config) {
       lines.push('```')
       lines.push('')
     }
-    lines.push('台词原文进了 `分集文字稿/第N集.txt`。接下来配画面写剧本：用 video_script_write 传 scenes。')
+    lines.push('台词原文进了 `<剧名>_分集文字稿\\第N集.txt`。接下来配画面写剧本：用 video_script_write 传 scenes。')
     return ok({ episodes: results }, lines.join('\n'))
   })
 }
@@ -439,7 +439,7 @@ async function write(args, config) {
     const { issues, stats, errors, warnings } = validateEpisodeScript(normalized, no)
     const paths = episodePaths(project, episode)
     ensureDir(paths.dir)
-    ensureDir(projectDirs(project.root).scripts)
+    ensureDir(projectDirs(project).scripts)
 
     if (errors > 0 && !args.force) {
       return ok(
@@ -456,7 +456,7 @@ async function write(args, config) {
 
     writeFileSync(paths.script, `${JSON.stringify({ ...normalized, episode: no }, null, 2)}\n`, 'utf8')
     const text = renderEpisodeScript(normalized, no)
-    const outFile = path.join(projectDirs(project.root).scripts, `第${no}集.txt`)
+    const outFile = path.join(projectDirs(project).scripts, `第${no}集.txt`)
     writeFileSync(outFile, text, 'utf8')
     episode.title = normalized.title
     episode.summary = normalized.summary || episode.summary || ''
@@ -514,7 +514,7 @@ async function exportTool(args, config) {
       meta: args.meta && typeof args.meta === 'object' ? args.meta : undefined,
     })
     saveProject(project)
-    const dirs = projectDirs(project.root)
+    const dirs = projectDirs(project)
     const lines = [
       '## 交付物已生成',
       '',
@@ -735,7 +735,7 @@ export function apply(ctx, config = {}) {
       description: [
         '建一个视频转剧本项目：给一个视频文件夹（一集一个文件，按文件名自然排序）或单个视频文件，得到项目目录和集数计划。',
         '单个视频要拆成多集时给 episodes（按时长均分）或 segments（给每段起止）。',
-        '项目目录里会新建 分集文字稿/、分集剧本/、episodes/ 三个位置。同名项目已存在会直接复用。',
+        '项目目录里会新建 <剧名>_分集文字稿/、<剧名>_分集剧本/、episodes/ 三个位置。同名项目已存在会直接复用。',
       ].join(''),
       parameters: {
         type: 'object',
@@ -782,7 +782,7 @@ export function apply(ctx, config = {}) {
     {
       name: 'video_script_transcribe',
       description: [
-        '用 FunASR（Paraformer-Large + FSMN-VAD + CT-Punc）把音轨转成逐句文字，带每句起止时间码，写 transcript.json 和 分集文字稿/第N集.txt。',
+        '用 FunASR（Paraformer-Large + FSMN-VAD + CT-Punc）把音轨转成逐句文字，带每句起止时间码，写 transcript.json 和 <剧名>_分集文字稿\\第N集.txt。',
         'hotwords 传人名、地名、专有名词，能明显减少同音错字；会顺手存进设置。',
         '缺 FunASR 时首次调用会自动装（torch CPU + funasr，约 3-5GB，十分钟上下），装完接着转。已有转写默认复用，force: true 才重跑。',
       ].join(''),
@@ -803,7 +803,8 @@ export function apply(ctx, config = {}) {
     {
       name: 'video_script_write',
       description: [
-        '把一集的场次 JSON 校验成规范剧本，再写 分集剧本/第N集.txt 和 episodes/EPxx/script.json。',
+        '把一集的场次 JSON 校验成规范剧本，再写 <剧名>_分集剧本\\第N集.txt 和 episodes/EPxx/script.json。',
+        '场次里可以用 beats 把动作和台词按画面顺序交替排；闪回插叙给 beat 加 flashback: true，会自动包【闪回】…【闪回结束】。',
         '校验不通过时先不落盘，返回要改的清单（场次号、时间码、人物标注、行动线代词、说话人是否在本场人物行里等）。',
         '行动线不要写他/她，不要写心理和气氛；台词一律来自转写原文，不许编。',
         '确认要按现状落盘时带 force: true。',
@@ -824,9 +825,10 @@ export function apply(ctx, config = {}) {
     {
       name: 'video_script_export',
       description: [
-        '把各集剧本汇总成交付物：台词文字稿.txt、剧本合集.md、剧本合集.docx（封面/简介/人物表/分集目录/正文）、剧集索引.xlsx（索引 + 全部台词两张表）。',
-        '没有能生成 docx/xlsx 的 python 时自动建一个小 venv 装 python-docx 和 openpyxl。',
-        'meta 可传 logline（一句话）、synopsis（剧情简介）、cast（[{name,note}]），会存进 project.json 供下次复用。',
+        '把各集剧本汇总成交付物，命名跟成品对齐：',
+        '<剧名>_<N>集台词文字稿.txt（合并纯台词）、<剧名>_<N>集剧本合集.docx（封面/剧情简介/主要人物/分集目录/正文）、<剧名>_剧集索引.xlsx（分集索引 + 台词全文两张表）、<剧名>_还原说明.docx（原料、流程、交付清单、误差提示）。',
+        '不出 md。没有能生成 docx/xlsx 的 python 时自动建一个小 venv 装 python-docx 和 openpyxl。',
+        'meta 可传 logline（一句话）、synopsis（剧情简介）、genre（类型）、cast；合集里的主要人物表按出场自动统计。',
       ].join(''),
       parameters: {
         type: 'object',
@@ -839,6 +841,7 @@ export function apply(ctx, config = {}) {
             properties: {
               logline: { type: 'string' },
               synopsis: { type: 'string' },
+              genre: { type: 'string', description: '类型，如 悬疑、都市、战神。' },
               cast: {
                 type: 'array',
                 items: {
