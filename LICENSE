@@ -19,3 +19,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+补充风险说明
+
+1. 版权责任：使用本软件处理视频素材前，使用者应当确认已取得视频、音频、原作品的合法授权。未经许可转录、提取他人受版权保护的内容所产生的侵权责任，由使用者自行承担。
+2. 输出内容：软件自动生成的脚本、字幕、文本仅为算法辅助结果，不保证准确、无误、符合审核规范。使用者有义务自行校对、审核生成内容。
+3. 适用范围：本工具不适合用于对准确性、安全性有极高要求的生产场景，如正式庭审笔录、医疗记录、金融凭证等。
+4. 本说明作为 MIT License 的补充，不替代、修改 MIT License 本身的条款。
+

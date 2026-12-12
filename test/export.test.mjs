@@ -170,19 +170,21 @@ test('还原说明里带免责声明', async () => {
     'paras = [p.text for p in doc.paragraphs if p.text.strip()]',
     'joined = "\\n".join(paras)',
     'print(json.dumps({',
-    '  "hasSection": any("免责声明" in p for p in paras),',
-    '  "noCommercial": "不得用于任何商业用途" in joined,',
-    '  "noPiracy": "不提供片源" in joined,',
+    '  "hasSection": any("风险提示" in p for p in paras),',
+    '  "hasRightsRisk": "版权、合规性、真实性由使用者自行负责" in joined,',
+    '  "hasPermission": "合法使用、转录权限" in joined,',
     '  "selfRisk": "由使用者自行承担" in joined,',
+    '  "mitSupplement": "MIT License 的补充" in joined,',
     '  "hasSelfCheck": any("自查结果" in p for p in paras),',
     '}, ensure_ascii=False))',
   ].join('\n')
   const { stdout } = await run(python.path, ['-c', check, path.join(project.root, names.notes)])
   const data = JSON.parse(stdout.trim().split(/\r?\n/).pop())
   assert.equal(data.hasSection, true)
-  assert.equal(data.noCommercial, true)
-  assert.equal(data.noPiracy, true)
+  assert.equal(data.hasRightsRisk, true)
+  assert.equal(data.hasPermission, true)
   assert.equal(data.selfRisk, true)
+  assert.equal(data.mitSupplement, true)
   assert.equal(data.hasSelfCheck, true)
 })
 
