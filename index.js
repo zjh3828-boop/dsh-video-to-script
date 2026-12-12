@@ -397,6 +397,25 @@ async function transcribeTool(args, config) {
 
 /* ------------------------------------------------------------------- write */
 
+function applyNameAliases(episode, aliases) {
+  const pairs = Object.entries(aliases || {})
+    .filter(([from, to]) => from && to && from !== to)
+    .sort((a, b) => b[0].length - a[0].length)
+  if (!pairs.length) return episode
+  const map = (text) => {
+    if (typeof text !== 'string') return text
+    return pairs.reduce((value, [from, to]) => value.split(from).join(to), text)
+  }
+  for (const scene of episode.scenes || []) {
+    for (const character of scene.characters || []) character.name = map(character.name)
+    for (const beat of scene.beats || []) {
+      if (beat.speaker) beat.speaker = map(beat.speaker)
+      if (beat.type === 'action') beat.text = map(beat.text)
+    }
+  }
+  return episode
+}
+
 async function write(args, config) {
   return withContext(config, async ({ settings }) => {
     const project = loadProject(args.project)
@@ -406,7 +425,7 @@ async function write(args, config) {
     const input = args.script || args.scene || null
     if (!input || typeof input !== 'object') return fail('要给 script：这一集的场次 JSON（scenes 数组）。')
 
-    const normalized = normalizeEpisodeScript(input, no)
+    const normalized = applyNameAliases(normalizeEpisodeScript(input, no), settings.nameAliases)
     const { issues, stats, errors, warnings } = validateEpisodeScript(normalized, no)
     const paths = episodePaths(project, episode)
     ensureDir(paths.dir)
