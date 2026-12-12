@@ -37,6 +37,16 @@ ${ui}
           }
         }
 
+        vtsPickDirectory = async () => {
+          try {
+            const service = (ctx.get && ctx.get('uiWorkspace')) || ctx.uiWorkspace
+            if (service && typeof service.pickDirectory === 'function') return await service.pickDirectory()
+          } catch (error) {
+            /* 选不了就手动填 */
+          }
+          return null
+        }
+
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
           id: 'video-to-script',

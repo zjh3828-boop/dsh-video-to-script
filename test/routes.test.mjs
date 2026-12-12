@@ -64,10 +64,12 @@ async function callPost(route, payload, headers = {}) {
   })
 }
 
-test('四个接口都注册上了', () => {
+test('六个接口都注册上了', () => {
   assert.deepEqual([...routes.keys()].sort(), [
     '/api/video-to-script/install',
+    '/api/video-to-script/project',
     '/api/video-to-script/reveal',
+    '/api/video-to-script/run',
     '/api/video-to-script/settings',
     '/api/video-to-script/status',
   ])
@@ -139,5 +141,37 @@ test('webServer 晚到也能补注册（真实环境里插件常常先加载）'
     },
   }
   await new Promise((resolve) => setTimeout(resolve, 700))
-  assert.equal(late.size, 4, `补注册后应有 4 个接口，实际 ${late.size}`)
+  assert.equal(late.size, 6, `补注册后应有 6 个接口，实际 ${late.size}`)
+})
+
+test('面板能直接建项目：给文件夹和剧名就返回集数', async () => {
+  const { mkdtempSync: mk, mkdirSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const nodePath = await import('node:path')
+  const root = mk(nodePath.join(tmpdir(), 'vts-panel-project-'))
+  const source = nodePath.join(root, 'videos')
+  mkdirSync(source, { recursive: true })
+  for (let index = 1; index <= 3; index += 1) writeFileSync(nodePath.join(source, `第${index}集.mp4`), 'x')
+
+  const { body } = await callPost('/api/video-to-script/project', {
+    name: '面板建的项目',
+    source,
+    only: '2-3',
+    outputRoot: nodePath.join(root, 'out'),
+  })
+  assert.equal(body.ok, true)
+  assert.equal(body.episodes, 2)
+  assert.deepEqual([...body.numbers], [2, 3])
+  assert.ok(body.root.endsWith('面板建的项目'))
+})
+
+test('run 接口对不存在的项目直接报错，不炸', async () => {
+  const { body } = await callPost('/api/video-to-script/run', { root: 'Z:\\nope\\nope', step: 'media' })
+  assert.equal(body.ok, false)
+  assert.match(body.message, /项目/)
+})
+
+test('status 带 job 字段，没跑任务时为 null', async () => {
+  const { body } = await callGet('/api/video-to-script/status')
+  assert.equal(body.job, null)
 })

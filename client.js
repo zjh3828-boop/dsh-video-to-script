@@ -20,6 +20,8 @@ window.__ModuleLoader__.load({
 
 const VTS_API = '/api/video-to-script'
 
+const RECOMMENDED = { sceneThreshold: 0.22, minFrames: 8, maxFrames: 18, frameMaxEdge: 800 }
+
 const vtsPanel = {
   value: false,
   listeners: new Set(),
@@ -38,6 +40,7 @@ const vtsPanel = {
 }
 
 let vtsOpenSettings = () => {}
+let vtsPickDirectory = async () => null
 
 const C = {
   text: 'var(--dsw-alias-label-primary)',
@@ -67,16 +70,19 @@ const S = {
   row: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   badge: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, padding: '2px 8px', borderRadius: 999, border: `1px solid ${C.line2}` },
   path: { fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 11.5, color: C.dim, wordBreak: 'break-all', lineHeight: '17px', marginTop: 6 },
-  button: { background: C.bg, border: `1px solid ${C.line2}`, borderRadius: 8, color: C.text, cursor: 'pointer', fontSize: 12.5, padding: '5px 12px' },
-  primary: { background: C.brand, border: `1px solid ${C.brand}`, borderRadius: 8, color: C.inverse, cursor: 'pointer', fontSize: 12.5, padding: '6px 14px', fontWeight: 600 },
+  hint: { fontSize: 11.5, color: C.dim, lineHeight: '18px', marginTop: 6 },
+  button: { background: C.bg, border: `1px solid ${C.line2}`, borderRadius: 8, color: C.text, cursor: 'pointer', fontSize: 12.5, padding: '5px 12px', whiteSpace: 'nowrap' },
+  primary: { background: C.brand, border: `1px solid ${C.brand}`, borderRadius: 8, color: C.inverse, cursor: 'pointer', fontSize: 12.5, padding: '6px 14px', fontWeight: 600, whiteSpace: 'nowrap' },
   link: { background: 'transparent', border: 'none', color: C.brand, cursor: 'pointer', fontSize: 12.5, padding: 0 },
   field: { display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 },
   label: { fontSize: 12.5, color: C.dim },
   input: { background: C.bg, border: `1px solid ${C.line2}`, borderRadius: 8, padding: '7px 10px', color: C.text, fontSize: 13, width: '100%', boxSizing: 'border-box' },
   textarea: { background: C.bg, border: `1px solid ${C.line2}`, borderRadius: 8, padding: '8px 10px', color: C.text, fontSize: 13, width: '100%', boxSizing: 'border-box', minHeight: 64, resize: 'vertical' },
-  project: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 0', borderTop: `1px solid ${C.line}` },
+  project: { padding: '12px 0', borderTop: `1px solid ${C.line}` },
   notice: { fontSize: 12.5, color: C.warn, marginTop: 10, lineHeight: '19px' },
   dot: (color) => ({ width: 8, height: 8, borderRadius: 999, background: color, flex: '0 0 auto' }),
+  bar: { height: 6, borderRadius: 999, background: C.layer2, overflow: 'hidden', marginTop: 8 },
+  barFill: (ratio) => ({ width: `${Math.max(0, Math.min(1, ratio)) * 100}%`, height: '100%', background: C.brand }),
 }
 
 function VtsIcon(props) {
@@ -107,7 +113,7 @@ async function vtsFetch(path, body) {
     : { method: 'GET', headers: { accept: 'application/json' } }
   const response = await fetch(VTS_API + path, options)
   if (response.status === 404) {
-    throw new Error('面板接口没注册上（HTTP 404）：重启一次 DSH 即可；还不行就看 %DSH_HOME%\\video-to-script\\routes.log，或让我查 video_script_doctor 的「面板接口」一行。')
+    throw new Error('面板接口没注册上（HTTP 404）：重启一次 DSH 即可；还不行就看 %DSH_HOME%\\video-to-script\\routes.log。')
   }
   if (response.status === 401) {
     throw new Error('面板接口要求登录态（HTTP 401）：请在这个 DSH 窗口里打开面板，不要用外部浏览器直接访问。')
@@ -138,31 +144,47 @@ function DepCard(props) {
           onClick: () => (ok ? onReopen && onReopen() : onInstall()),
         }, ok ? '重新安装' : '立即安装'),
     ),
-    h('div', { style: { marginTop: 8, fontSize: 12, color: C.dim, lineHeight: '18px' } }, ok ? fallback : (props.hint || '')),
+    h('div', { style: { marginTop: 8, fontSize: 12, color: C.dim, lineHeight: '18px' } }, ok ? fallback : (hint || '')),
     dep && dep.path ? h('div', { style: S.path }, dep.path) : null,
     dep && dep.version ? h('div', { style: S.path }, dep.version) : null,
   )
 }
 
-function ProjectRow(props) {
-  const { project, onReveal } = props
+function ProjectCard(props) {
+  const { project, onReveal, onRun, busy, job } = props
+  const ready = project.ready || { episodes: project.episodes, withFrames: 0, withTranscript: 0, withScript: 0 }
+  const runningThis = job && job.root === project.root && !job.finishedAt
   return h('div', { style: S.project },
-    h('div', { style: { minWidth: 0 } },
-      h('div', { style: { fontWeight: 600, fontSize: 13 } }, project.name),
-      h('div', { style: { fontSize: 12, color: C.dim, marginTop: 3 } },
-        `${project.episodes} 集 · 文字稿 ${project.transcripts} 集 · 剧本 ${project.scripts} 集${project.exported ? ' · 已导出' : ''}`),
-      h('div', { style: S.path }, project.root),
+    h('div', { style: S.row },
+      h('div', { style: { minWidth: 0 } },
+        h('div', { style: { fontWeight: 600, fontSize: 13 } }, project.name),
+        h('div', { style: { fontSize: 12, color: C.dim, marginTop: 3 } },
+          `${ready.episodes} 集 · 抽帧 ${ready.withFrames}/${ready.episodes} · 转写 ${ready.withTranscript}/${ready.episodes} · 剧本 ${ready.withScript}/${ready.episodes}${project.exported ? ' · 已导出' : ''}`),
+        h('div', { style: S.path }, project.root),
+      ),
+      h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' } },
+        h('button', { type: 'button', style: S.button, onClick: () => onReveal(project.root) }, '打开目录'),
+        h('button', { type: 'button', style: S.button, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'media') }, '抽音轨+抽帧'),
+        h('button', { type: 'button', style: S.button, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'transcribe') }, '逐句转写'),
+        h('button', { type: 'button', style: S.button, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'export') }, '导出交付物'),
+      ),
     ),
-    h('button', { type: 'button', style: S.button, onClick: () => onReveal(project.root) }, '打开目录'),
+    runningThis && job.total
+      ? h('div', null,
+        h('div', { style: S.hint }, `${job.kind === 'media' ? '正在抽帧' : job.kind === 'transcribe' ? '正在转写' : '正在导出'}：第 ${job.current || job.done} 集 / 共 ${job.total} 集`),
+        h('div', { style: S.bar }, h('div', { style: S.barFill(job.total ? job.done / job.total : 0) })))
+      : null,
   )
 }
 
-function VtsPanel(props) {
+function VtsPanel() {
   const [snapshot, setSnapshot] = React.useState(null)
   const [error, setError] = React.useState('')
+  const [toast, setToast] = React.useState('')
   const [busy, setBusy] = React.useState('')
   const [draft, setDraft] = React.useState(null)
-  const [saved, setSaved] = React.useState('')
+  const [form, setForm] = React.useState({ name: '', source: '', only: '', outputRoot: '' })
+  const [creating, setCreating] = React.useState(false)
   const polling = React.useRef(null)
 
   const load = React.useCallback(async () => {
@@ -170,7 +192,8 @@ function VtsPanel(props) {
       const data = await vtsFetch('/status')
       setSnapshot(data)
       setError('')
-      setDraft((current) => current || data.settings)
+      setDraft((current) => current || { ...data.settings, hotwordsText: (data.settings.hotwords || []).join(' ') })
+      setForm((current) => ({ ...current, outputRoot: current.outputRoot || data.outputRoot || '' }))
     } catch (err) {
       setError(String(err && err.message ? err.message : err))
     }
@@ -182,25 +205,32 @@ function VtsPanel(props) {
     return () => clearInterval(polling.current)
   }, [load])
 
+  const flash = (message) => {
+    setToast(message)
+    setTimeout(() => setToast(''), 4000)
+  }
+
+  const deps = (snapshot && snapshot.deps) || {}
+  const job = snapshot && snapshot.job
   const installing = (snapshot && snapshot.installing) || []
   const running = (target) => installing.some((item) => item.target === target)
 
-  const install = async (target) => {
-    setBusy(target)
+  const pick = async (key) => {
     try {
-      await vtsFetch('/install', { target, force: !(snapshot && snapshot.deps && snapshot.deps[target === 'render' ? 'python' : target] && snapshot.deps[target === 'render' ? 'python' : target].ok) })
-      await load()
+      const dir = await vtsPickDirectory()
+      if (!dir) return
+      setForm((current) => ({ ...current, [key]: dir }))
+      if (key === 'outputRoot') setDraft((current) => ({ ...(current || {}), outputRoot: dir }))
     } catch (err) {
       setError(String(err && err.message ? err.message : err))
-    } finally {
-      setBusy('')
     }
   }
 
-  const reopen = async (target) => {
+  const install = async (target, force) => {
     setBusy(target)
     try {
-      await vtsFetch('/install', { target, force: true })
+      await vtsFetch('/install', { target, force: Boolean(force) })
+      flash('已开始安装，装完卡片会变绿')
       await load()
     } catch (err) {
       setError(String(err && err.message ? err.message : err))
@@ -211,7 +241,37 @@ function VtsPanel(props) {
 
   const reveal = async (target, create) => {
     try {
-      await vtsFetch('/reveal', { path: target, create: Boolean(create) })
+      const data = await vtsFetch('/reveal', { path: target, create: Boolean(create) })
+      flash(`已打开：${data.path || target}`)
+    } catch (err) {
+      setError(String(err && err.message ? err.message : err))
+    }
+  }
+
+  const createProject = async () => {
+    setCreating(true)
+    try {
+      const data = await vtsFetch('/project', {
+        name: form.name,
+        source: form.source,
+        only: form.only,
+        outputRoot: form.outputRoot,
+      })
+      flash(`已创建「${data.name}」，共 ${data.episodes} 集`)
+      setForm((current) => ({ ...current, name: '', source: '', only: '' }))
+      await load()
+    } catch (err) {
+      setError(String(err && err.message ? err.message : err))
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  const run = async (root, step) => {
+    try {
+      await vtsFetch('/run', { root, step })
+      flash(step === 'media' ? '开始抽音轨和关键帧' : step === 'transcribe' ? '开始逐句转写' : '开始导出')
+      await load()
     } catch (err) {
       setError(String(err && err.message ? err.message : err))
     }
@@ -221,12 +281,10 @@ function VtsPanel(props) {
     if (!draft) return
     setBusy('save')
     try {
-      const payload = { ...draft, hotwords: String(draft.hotwordsText != null ? draft.hotwordsText : (draft.hotwords || []).join(' ')).split(/[\s,，]+/).filter(Boolean) }
+      const payload = { ...draft, hotwords: String(draft.hotwordsText || '').split(/[\s,，]+/).filter(Boolean) }
       const data = await vtsFetch('/settings', payload)
       setSnapshot(data)
-      setDraft(data.settings)
-      setSaved('已保存')
-      setTimeout(() => setSaved(''), 2000)
+      flash('设置已保存')
     } catch (err) {
       setError(String(err && err.message ? err.message : err))
     } finally {
@@ -234,12 +292,12 @@ function VtsPanel(props) {
     }
   }
 
-  const set = (key) => (event) => {
+  const setDraftField = (key) => (event) => {
     const value = event && event.target ? (event.target.type === 'checkbox' ? event.target.checked : event.target.value) : event
     setDraft((current) => ({ ...(current || {}), [key]: value }))
   }
+  const setFormField = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }))
 
-  const deps = (snapshot && snapshot.deps) || {}
   const failed = snapshot && snapshot.provision
     ? ['ffmpeg', 'render', 'asr'].map((key) => snapshot.provision[key]).filter((item) => item && item.status === 'failed')
     : []
@@ -249,13 +307,13 @@ function VtsPanel(props) {
       h(VtsIcon, { size: 34 }),
       h('div', { style: { minWidth: 0 } },
         h('div', { style: S.title }, '视频转剧本'),
-        h('div', { style: S.sub },
-          'ffmpeg 抽音轨与场景切帧 → FunASR 逐句转写 → 逐帧看画面对齐说话人 → 分集文字稿 / 分集剧本 / 剧本合集 docx / 剧集索引 xlsx。'),
-        h('div', { style: S.sub }, `插件版本 ${(snapshot && snapshot.version) || '—'}　·　依赖不用手动装，缺什么这里点一下就装`),
+        h('div', { style: S.sub }, 'ffmpeg 抽音轨与场景切帧 → FunASR 逐句转写 → 逐帧看画面对齐说话人 → 分集文字稿 / 分集剧本 / 剧本合集 docx / 剧集索引 xlsx'),
+        h('div', { style: S.sub }, `插件版本 ${(snapshot && snapshot.version) || '—'}　·　依赖、抽帧、转写、导出都能在这一页点完`),
       ),
     ),
 
     error ? h('div', { style: { ...S.notice, color: C.error } }, error) : null,
+    toast ? h('div', { style: { ...S.notice, color: C.success } }, toast) : null,
 
     h('div', { style: S.section },
       h('div', { style: S.sectionTitle }, '运行环境'),
@@ -265,8 +323,8 @@ function VtsPanel(props) {
           dep: deps.ffmpeg,
           running: running('ffmpeg'),
           busy: busy === 'ffmpeg',
-          onInstall: () => install('ffmpeg'),
-          onReopen: () => reopen('ffmpeg'),
+          onInstall: () => install('ffmpeg', true),
+          onReopen: () => install('ffmpeg', true),
           fallback: '抽音轨、抽关键帧都靠它',
           hint: '缺它就抽不了音轨和帧，装好约 200MB',
         }),
@@ -275,8 +333,8 @@ function VtsPanel(props) {
           dep: deps.python,
           running: running('render'),
           busy: busy === 'render',
-          onInstall: () => install('render'),
-          onReopen: () => reopen('render'),
+          onInstall: () => install('render', true),
+          onReopen: () => install('render', true),
           fallback: '生成剧本合集.docx 与剧集索引.xlsx',
           hint: '缺它导不出 docx/xlsx，装好约 10MB',
         }),
@@ -285,7 +343,7 @@ function VtsPanel(props) {
           dep: deps.asr,
           running: running('asr'),
           busy: busy === 'asr',
-          onInstall: () => install('asr'),
+          onInstall: () => install('asr', false),
           allowReinstall: false,
           fallback: 'Paraformer-Large + FSMN-VAD + CT-Punc，句级时间戳',
           hint: '缺它转不了文字，torch CPU 约 3-5GB，十分钟上下',
@@ -298,43 +356,92 @@ function VtsPanel(props) {
     ),
 
     h('div', { style: S.section },
+      h('div', { style: S.sectionTitle }, '新建项目'),
+      h('div', { style: S.card },
+        h('div', { style: S.field },
+          h('span', { style: S.label }, '视频位置（一集一个文件的文件夹，或单个视频文件）'),
+          h('div', { style: { display: 'flex', gap: 8 } },
+            h('input', { style: S.input, value: form.source, onChange: setFormField('source'), placeholder: 'D:\\剧\\第1-70集' }),
+            h('button', { type: 'button', style: S.button, onClick: () => pick('source') }, '选择文件夹'),
+          ),
+        ),
+        h('div', { style: S.grid },
+          h('div', { style: S.field },
+            h('span', { style: S.label }, '剧名（也是项目目录名，留空用文件夹名）'),
+            h('input', { style: S.input, value: form.name, onChange: setFormField('name'), placeholder: '这个反派我不当了' }),
+          ),
+          h('div', { style: S.field },
+            h('span', { style: S.label }, '只做部分集（可选，如 5-10 或 1,3,7；留空全做）'),
+            h('input', { style: S.input, value: form.only, onChange: setFormField('only'), placeholder: '5-10' }),
+          ),
+        ),
+        h('div', { style: S.row },
+          h('div', { style: S.hint }, `项目会建在：${form.outputRoot || (snapshot && snapshot.outputRoot) || '桌面\\视频转剧本'}`),
+          h('button', {
+            type: 'button',
+            style: creating ? { ...S.primary, opacity: 0.6 } : S.primary,
+            disabled: creating,
+            onClick: createProject,
+          }, creating ? '创建中…' : '创建项目'),
+        ),
+      ),
+      h('div', { style: S.hint }, '建好以后在下面的项目里点「抽音轨+抽帧」「逐句转写」；分集剧本要读画面，得回到对话里让 agent 逐帧看（面板只负责机械活）。'),
+    ),
+
+    h('div', { style: S.section },
       h('div', { style: S.sectionTitle }, '项目', h('span', { style: { color: C.dim, fontWeight: 400 } }, snapshot ? snapshot.outputRoot : '')),
       h('div', { style: S.card },
         snapshot && snapshot.projects && snapshot.projects.length
-          ? snapshot.projects.map((project) => h(ProjectRow, { key: project.root, project, onReveal: reveal }))
-          : h('div', { style: { fontSize: 12.5, color: C.dim, lineHeight: '19px' } },
-            '还没有项目。在对话里说「把 D:\\剧\\第1-70集 转成剧本，剧名《…》」，或直接调 video_script_init。'),
-        h('div', { style: { marginTop: 12, display: 'flex', gap: 12, flexWrap: 'wrap' } },
+          ? snapshot.projects.map((project) => h(ProjectCard, {
+            key: project.root,
+            project,
+            job,
+            onReveal: reveal,
+            onRun: run,
+            busy,
+          }))
+          : h('div', { style: { fontSize: 12.5, color: C.dim, lineHeight: '19px' } }, '还没有项目，用上面的「新建项目」建一个。'),
+        h('div', { style: { marginTop: 12 } },
           h('button', { type: 'button', style: S.button, onClick: () => reveal(snapshot ? snapshot.outputRoot : '', true) }, '打开交付目录'),
-          h('button', { type: 'button', style: S.button, onClick: () => reveal(snapshot ? snapshot.settingsPath : '', true) }, '打开设置文件'),
         ),
       ),
     ),
 
     draft
       ? h('div', { style: S.section },
-        h('div', { style: S.sectionTitle }, '设置'),
+        h('div', { style: S.sectionTitle }, '设置', h('button', {
+          type: 'button',
+          style: S.link,
+          onClick: () => setDraft((current) => ({ ...(current || {}), ...RECOMMENDED })),
+        }, '恢复推荐值')),
         h('div', { style: S.card },
           h('div', { style: S.field },
             h('span', { style: S.label }, '交付根目录（留空 = 桌面\\视频转剧本）'),
-            h('input', { style: S.input, value: draft.outputRoot || '', onChange: set('outputRoot'), placeholder: '%USERPROFILE%\\Desktop\\视频转剧本' }),
+            h('div', { style: { display: 'flex', gap: 8 } },
+              h('input', { style: S.input, value: draft.outputRoot || '', onChange: setDraftField('outputRoot'), placeholder: '%USERPROFILE%\\Desktop\\视频转剧本' }),
+              h('button', { type: 'button', style: S.button, onClick: () => pick('outputRoot') }, '选择目录'),
+            ),
           ),
           h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 } },
             h('div', { style: S.field },
-              h('span', { style: S.label }, '场景切换阈值（越大切点越少）'),
-              h('input', { style: S.input, type: 'number', step: '0.01', min: '0.01', max: '1', value: draft.sceneThreshold, onChange: set('sceneThreshold') }),
+              h('span', { style: S.label }, '场景切换阈值（推荐 0.22）'),
+              h('input', { style: S.input, type: 'number', step: '0.01', min: '0.01', max: '1', value: draft.sceneThreshold, onChange: setDraftField('sceneThreshold') }),
+              h('span', { style: S.hint }, '越大切点越少；同一场景被切成好几段就调大'),
             ),
             h('div', { style: S.field },
-              h('span', { style: S.label }, '每集最少帧数'),
-              h('input', { style: S.input, type: 'number', min: '1', value: draft.minFrames, onChange: set('minFrames') }),
+              h('span', { style: S.label }, '每集最少帧数（推荐 8）'),
+              h('input', { style: S.input, type: 'number', min: '1', value: draft.minFrames, onChange: setDraftField('minFrames') }),
+              h('span', { style: S.hint }, '镜头少的集按均匀间隔补到这么多帧'),
             ),
             h('div', { style: S.field },
-              h('span', { style: S.label }, '每集最多帧数'),
-              h('input', { style: S.input, type: 'number', min: '1', value: draft.maxFrames, onChange: set('maxFrames') }),
+              h('span', { style: S.label }, '每集最多帧数（推荐 18）'),
+              h('input', { style: S.input, type: 'number', min: '1', value: draft.maxFrames, onChange: setDraftField('maxFrames') }),
+              h('span', { style: S.hint }, '镜头多时均匀裁到这么多帧，越多越准也越慢'),
             ),
             h('div', { style: S.field },
-              h('span', { style: S.label }, '关键帧最长边（像素）'),
-              h('input', { style: S.input, type: 'number', min: '64', value: draft.frameMaxEdge, onChange: set('frameMaxEdge') }),
+              h('span', { style: S.label }, '关键帧最长边（推荐 800 像素）'),
+              h('input', { style: S.input, type: 'number', min: '64', value: draft.frameMaxEdge, onChange: setDraftField('frameMaxEdge') }),
+              h('span', { style: S.hint }, '画面识别的清晰度；太小看不清脸，太大占空间'),
             ),
           ),
           h('div', { style: S.field },
@@ -342,28 +449,30 @@ function VtsPanel(props) {
             h('textarea', {
               style: S.textarea,
               value: draft.hotwordsText != null ? draft.hotwordsText : (draft.hotwords || []).join(' '),
-              onChange: set('hotwordsText'),
-              placeholder: '百里夜 欧阳婉 叶梦星 系统任务',
+              onChange: setDraftField('hotwordsText'),
+              placeholder: '周念 陈瑾 小七 江城',
             }),
+            h('span', { style: S.hint }, '先在这里填好角色名和地名，转写时优先按这些词认，能明显减少同音错字（比如「陈瑾」被写成「沉瑾」）。'),
           ),
           h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, marginBottom: 8 } },
-            h('input', { type: 'checkbox', checked: draft.autoInstall !== false, onChange: set('autoInstall') }),
+            h('input', { type: 'checkbox', checked: draft.autoInstall !== false, onChange: setDraftField('autoInstall') }),
             '缺 ffmpeg / python-docx 时自动安装',
           ),
           h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, marginBottom: 14 } },
-            h('input', { type: 'checkbox', checked: draft.autoInstallAsr !== false, onChange: set('autoInstallAsr') }),
+            h('input', { type: 'checkbox', checked: draft.autoInstallAsr !== false, onChange: setDraftField('autoInstallAsr') }),
             '缺 FunASR 时第一次转写自动安装（约 3-5GB）',
           ),
           h('div', { style: S.row },
-            h('span', { style: { fontSize: 12, color: C.dim } }, saved),
+            h('span', { style: { fontSize: 12, color: C.dim } }, toast || ''),
             h('button', { type: 'button', style: busy === 'save' ? { ...S.primary, opacity: 0.6 } : S.primary, onClick: save, disabled: busy === 'save' }, busy === 'save' ? '保存中…' : '保存设置'),
           ),
         ),
+        h('div', { style: S.hint }, `这些设置就是写进 ${(snapshot && snapshot.settingsPath) || 'settings.json'} 的内容，不用手工改文件；交付根目录只是其中一项（产物放哪），跟这个设置文件不是一回事。`),
       )
       : null,
 
     h('div', { style: { marginTop: 22, fontSize: 11.5, color: C.dim, lineHeight: '18px' } },
-      `设置文件：${(snapshot && snapshot.settingsPath) || '—'}　·　左侧边栏按钮打开同一个面板；对话里说「转成剧本」即可开跑。`),
+      '左侧边栏按钮打开同一个面板；建项目、抽帧、转写、导出都在这里点。分集剧本需要读画面，回到对话里说「把第 X 集写成剧本」即可。'),
   )
 }
 
@@ -467,6 +576,16 @@ function VtsOverlay() {
           } catch (error) {
             /* 面板打不开就算了 */
           }
+        }
+
+        vtsPickDirectory = async () => {
+          try {
+            const service = (ctx.get && ctx.get('uiWorkspace')) || ctx.uiWorkspace
+            if (service && typeof service.pickDirectory === 'function') return await service.pickDirectory()
+          } catch (error) {
+            /* 选不了就手动填 */
+          }
+          return null
         }
 
         ctx.slots.inject('settings.section', () => ctx.slots.register({

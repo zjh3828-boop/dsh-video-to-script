@@ -25,8 +25,7 @@ import {
   settingsPath,
   writeSettings,
 } from './lib/env.mjs'
-import { extractAudio, extractFrames, probe } from './lib/media.mjs'
-import { episodePaths, transcribe, writeTranscriptTxt } from './lib/asr.mjs'
+import { episodePaths } from './lib/asr.mjs'
 import {
   createProject,
   episodeState,
@@ -41,6 +40,7 @@ import { normalizeEpisodeScript, renderEpisodeScript, SCRIPT_INPUT_SCHEMA, valid
 import { exportProject } from './lib/export.mjs'
 import { ensureAsrPython, ensureFfmpeg, ensureRenderPython, readState } from './lib/provision.mjs'
 import { panelSnapshot, revealPath, sanitizeSettingsPatch, startInstall } from './lib/panel.mjs'
+import { runExport, runMedia, runTranscribe } from './lib/pipeline.mjs'
 
 const PKG = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -339,48 +339,16 @@ async function media(args, config) {
     }
     const project = loadProject(args.project)
     const selected = pickEpisodes(project, args.episodes)
-    const force = Boolean(args.force)
     const threshold = Number.isFinite(Number(args.threshold)) ? Number(args.threshold) : Number(settings.sceneThreshold)
+    const results = await runMedia(project, selected, { settings, ffmpeg, threshold, force: Boolean(args.force) })
+
     const lines = ['## 抽音轨 + 关键帧', '']
-    const results = []
-
-    for (const no of selected) {
-      const episode = findEpisode(project, no)
-      const paths = episodePaths(project, episode)
-      ensureDir(paths.dir)
-      ensureDir(paths.frames)
-      let duration = Number(episode.duration) || 0
-      if (!(duration > 0)) {
-        const info = await probe(ffmpeg.ffprobe, episode.video)
-        duration = info.duration
-        episode.duration = Math.round(duration * 1000) / 1000
-      }
-      const audio = !force && exists(paths.audio)
-        ? { file: paths.audio, reused: true }
-        : await extractAudio({ ffmpeg: ffmpeg.path, video: episode.video, out: paths.audio, start: episode.start, duration })
-      const frames = await extractFrames({
-        ffmpeg: ffmpeg.path,
-        video: episode.video,
-        dir: paths.frames,
-        threshold,
-        minFrames: Number(settings.minFrames) || 8,
-        maxFrames: Number(settings.maxFrames) || 18,
-        maxEdge: Number(settings.frameMaxEdge) || 800,
-        start: Number(episode.start) || 0,
-        duration,
-      })
-      episode.frames = frames.frames.length
-      saveProject(project)
-      results.push({ no, dir: paths.dir, frames: frames.frames, detected: frames.detected, filled: frames.filled, audio: paths.audio })
-      lines.push(`### 第${episode.no}集`)
-      lines.push('')
-      lines.push(`音轨：\`${path.relative(project.root, paths.audio)}\`${audio.reused ? '（复用）' : ''}`)
-      lines.push(`关键帧：${frames.frames.length} 张（场景切换检出 ${frames.detected}，均匀补 ${frames.filled}）→ \`${path.relative(project.root, paths.frames)}\``)
-      lines.push('')
-      lines.push('时间码：' + frames.frames.map((frame) => frame.time).join(' / '))
-      lines.push('')
+    for (const item of results) {
+      lines.push(`### 第${item.no}集`, '')
+      lines.push(`音轨：\`${path.relative(project.root, item.audio)}\`${item.reused ? '（复用）' : ''}`)
+      lines.push(`关键帧：${item.frames.length} 张（场景切换检出 ${item.detected}，均匀补 ${item.filled}）`)
+      lines.push('', '时间码：' + item.frames.map((frame) => frame.time).join(' / '), '')
     }
-
     lines.push('每张帧的文件名就是它在片子里的时间码。接下来用 read_image 逐帧看画面，把人物、场景、动作、景别、是否闪回、是否手机屏幕记下来，再写进 video_script_write 的 scenes。')
     return ok({ episodes: results.map((item) => ({ no: item.no, dir: item.dir, frames: item.frames })) }, lines.join('\n'))
   })
@@ -405,39 +373,22 @@ async function transcribeTool(args, config) {
       writeSettings({ hotwords: args.hotwords })
       settings.hotwords = args.hotwords
     }
+    const results = await runTranscribe(project, selected, { settings, python: asrPython.path, force: Boolean(args.force) })
     const lines = ['## 逐句转写', '']
-    const results = []
-    for (const no of selected) {
-      const episode = findEpisode(project, no)
-      const paths = episodePaths(project, episode)
-      if (!exists(paths.audio)) {
-        lines.push(`- 第${episode.no}集：还没有音轨，先跑 video_script_media。`)
+    for (const item of results) {
+      if (item.skipped) {
+        lines.push(`- 第${item.no}集：${item.reason}`)
         continue
       }
-      if (exists(paths.transcript) && !args.force) {
-        const data = JSON.parse(readFileSync(paths.transcript, 'utf8'))
-        const file = writeTranscriptTxt(project, episode, data.sentences || [])
-        episode.lines = (data.sentences || []).length
-        results.push({ no, sentences: episode.lines, transcript: paths.transcript, text: file })
-        lines.push(`- 第${episode.no}集：已有转写（${episode.lines} 句），复用。`)
+      if (item.reused) {
+        lines.push(`- 第${item.no}集：已有转写（${item.sentences} 句），复用。`)
         continue
       }
-      const data = await transcribe({
-        python: asrPython.path,
-        audioFile: paths.audio,
-        outFile: paths.transcript,
-        settings,
-      })
-      const file = writeTranscriptTxt(project, episode, data.sentences)
-      episode.lines = data.sentences.length
-      saveProject(project)
-      results.push({ no, sentences: data.sentences.length, transcript: paths.transcript, text: file })
-      lines.push(`### 第${episode.no}集：${data.sentences.length} 句`)
-      lines.push('')
+      lines.push(`### 第${item.no}集：${item.sentences} 句`, '')
       lines.push('```')
-      lines.push(data.sentences.slice(0, 6).map((item) => `[${formatTime(item.start)}-${formatTime(item.end)}] ${item.text}`).join('\n'))
-      lines.push('```')
-      lines.push('')
+      const data = JSON.parse(readFileSync(item.transcript, 'utf8'))
+      lines.push(data.sentences.slice(0, 6).map((sentence) => `[${formatTime(sentence.start)}-${formatTime(sentence.end)}] ${sentence.text}`).join('\n'))
+      lines.push('```', '')
     }
     lines.push('台词原文进了 `<剧名>_分集文字稿\\第N集.txt`。接下来配画面写剧本：用 video_script_write 传 scenes。')
     return ok({ episodes: results }, lines.join('\n'))
@@ -754,6 +705,122 @@ function registerPanelRoutes(ctx) {
   })
 }
 
+/** 面板上点的批量任务：一次只跑一个，状态给 status 接口轮询。 */
+let currentJob = null
+
+function describeJob() {
+  if (!currentJob) return null
+  return {
+    kind: currentJob.kind,
+    root: currentJob.root,
+    name: currentJob.name,
+    total: currentJob.total,
+    done: currentJob.done,
+    current: currentJob.current,
+    startedAt: currentJob.startedAt,
+    finishedAt: currentJob.finishedAt,
+    error: currentJob.error,
+    message: currentJob.message,
+  }
+}
+
+async function createProjectFromPanel(body) {
+  const source = expandHome(String(body.source || '').trim())
+  if (!source) return { ok: false, message: '先填视频文件夹或视频文件的路径' }
+  const name = String(body.name || '').trim() || path.basename(source).replace(/\.[^.]+$/, '') || '未命名剧集'
+  const settings = readSettings()
+  const outputRoot = expandHome(String(body.outputRoot || '').trim()) || defaultOutputRoot(settings)
+  const existing = path.join(path.resolve(outputRoot), sanitizeName(name))
+  if (exists(path.join(existing, 'project.json'))) {
+    const reused = loadProject(existing)
+    return { ok: true, root: reused.root, name: reused.name, episodes: reused.episodes.length, numbers: reused.episodes.map((e) => e.no), reused: true }
+  }
+  let ffmpeg = null
+  try {
+    // 建项目只读时长，用现成的 ffmpeg 就好；没有就先建，抽帧时再自动装
+    const resolved = resolveFfmpeg(settings)
+    if (resolved.path && resolved.ffprobe) ffmpeg = resolved
+  } catch {
+    ffmpeg = null
+  }
+  const project = await createProject({
+    name,
+    sourcePath: source,
+    outputRoot: path.resolve(outputRoot),
+    ffprobe: ffmpeg ? ffmpeg.ffprobe : null,
+    only: body.only || null,
+  })
+  return { ok: true, root: project.root, name: project.name, episodes: project.episodes.length, numbers: project.episodes.map((e) => e.no) }
+}
+
+async function startPanelJob(body) {
+  if (currentJob && !currentJob.finishedAt) throw new Error('还有任务在跑，等它结束再点')
+  const project = loadProject(body.root)
+  const step = String(body.step || '')
+  const episodes = pickEpisodes(project, body.episodes)
+  const settings = readSettings()
+  const job = {
+    kind: step,
+    root: project.root,
+    name: project.name,
+    total: step === 'export' ? 1 : episodes.length,
+    done: 0,
+    current: null,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    error: '',
+    message: '',
+  }
+  currentJob = job
+
+  const task = (async () => {
+    if (step === 'media') {
+      const ffmpeg = await ensureFfmpeg(settings)
+      await runMedia(project, episodes, {
+        settings,
+        ffmpeg,
+        threshold: Number(settings.sceneThreshold),
+        force: Boolean(body.force),
+        onProgress: (progress) => {
+          job.done = progress.index - 1
+          job.current = progress.episode
+        },
+      })
+    } else if (step === 'transcribe') {
+      const asr = await ensureAsrPython(settings)
+      await runTranscribe(project, episodes, {
+        settings,
+        python: asr.path,
+        force: Boolean(body.force),
+        onProgress: (progress) => {
+          job.done = progress.index - 1
+          job.current = progress.episode
+        },
+      })
+    } else if (step === 'export') {
+      const python = await ensureRenderPython(settings)
+      await runExport(project, { python: python.path })
+    } else {
+      throw new Error(`不认识的任务：${step}`)
+    }
+  })()
+
+  task
+    .then(() => {
+      job.done = job.total
+      job.message = '完成'
+    })
+    .catch((error) => {
+      job.error = String(error && error.message ? error.message : error)
+    })
+    .finally(() => {
+      job.finishedAt = new Date().toISOString()
+      job.current = null
+    })
+
+  return { ok: true, job: { kind: step, total: job.total } }
+}
+
 /** 四个接口的定义，跟注册分开，方便测试和延后注册。 */
 function buildPanelRoutes() {
   return [
@@ -763,12 +830,15 @@ function buildPanelRoutes() {
       resource: async (request) => {
         if (!originAllowed(request)) return jsonResponse({ ok: false, message: 'forbidden origin' }, 403)
         try {
-          return jsonResponse(await panelSnapshot(readSettings()))
+          const snapshot = await panelSnapshot(readSettings())
+          return jsonResponse({ ...snapshot, job: describeJob() })
         } catch (error) {
           return jsonResponse({ ok: false, message: String(error && error.message ? error.message : error) }, 500)
         }
       },
     },
+    postRoute('/api/video-to-script/project', (body) => createProjectFromPanel(body)),
+    postRoute('/api/video-to-script/run', (body) => startPanelJob(body)),
     postRoute('/api/video-to-script/settings', async (body) => {
       const patch = sanitizeSettingsPatch(body)
       if (!Object.keys(patch).length) return { ok: false, message: '没有可保存的字段' }
