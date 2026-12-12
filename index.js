@@ -629,9 +629,22 @@ function sendJson(res, status, payload) {
 
 /** 设置页与侧边栏面板用的四个接口。没有 webServer 时静默跳过。 */
 function registerPanelRoutes(ctx) {
-  const web = ctx.get('webServer')
+  let web = null
+  try {
+    web = ctx.get('webServer')
+  } catch {
+    web = null
+  }
   if (!web) return
+  try {
+    registerRoutesWith(web, ctx)
+  } catch (error) {
+    // 面板接口挂了也不能拖垮工具注册
+    console.warn(`[video-to-script] 面板接口注册失败：${error && error.message ? error.message : error}`)
+  }
+}
 
+function registerRoutesWith(web, ctx) {
   ctx.effect(() =>
     web.register({
       kind: 'exact',
@@ -688,8 +701,8 @@ function registerPanelRoutes(ctx) {
   })
 
   post('/api/video-to-script/reveal', async (body) => {
-    const result = await revealPath(String(body.path || ''))
-    return result.ok ? { ok: true } : { ok: false, message: result.message }
+    const result = await revealPath(String(body.path || ''), { create: Boolean(body.create) })
+    return result.ok ? { ok: true, path: result.path } : { ok: false, message: result.message }
   })
 }
 
@@ -873,16 +886,20 @@ export function apply(ctx, config = {}) {
   const skills = ctx.get('skills')
   const skill = skillContent()
   if (skills && skill) {
-    ctx.effect(() =>
-      skills.register({
-        name: 'video-to-script',
-        description: skill.description,
-        whenToUse: skill.whenToUse,
-        content: skill.content,
-        source: 'runtime',
-        resourceBase: { kind: 'directory', path: skill.dir },
-        invocation: { modelInvocable: true, userInvocable: true },
-      }),
-    )
+    try {
+      ctx.effect(() =>
+        skills.register({
+          name: 'video-to-script',
+          description: skill.description,
+          whenToUse: skill.whenToUse,
+          content: skill.content,
+          source: 'runtime',
+          resourceBase: { kind: 'directory', path: skill.dir },
+          invocation: { modelInvocable: true, userInvocable: true },
+        }),
+      )
+    } catch (error) {
+      console.warn(`[video-to-script] 技能注册失败：${error && error.message ? error.message : error}`)
+    }
   }
 }

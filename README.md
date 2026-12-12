@@ -127,9 +127,13 @@ FunASR 这套是 Paraformer-Large 中文模型 + FSMN-VAD 断句 + CT-Punc 标�
 ## 仓库结构
 
 ```
-index.js              插件入口：注册 7 个工具 + video-to-script skill
+index.js              插件入口：7 个工具 + video-to-script skill + 面板接口
+client.js             浏览器端产物（build-client.mjs 从 ui.js 生成，已提交）
+ui.js                 设置页与侧边栏面板的源码
+build-client.mjs      把 ui.js 包装成 window.__ModuleLoader__ 契约
 lib/env.mjs           定位 ffmpeg / python、跑子进程、时间码
 lib/provision.mjs     依赖自举：自动下 ffmpeg、建 venv、装 python-docx / FunASR
+lib/panel.mjs         面板数据层：依赖状态、项目列表、安装与打开目录
 lib/media.mjs         ffprobe、抽音轨、场景切换抽帧
 lib/project.mjs       项目与集数规划
 lib/asr.mjs           FunASR 调用、分集文字稿
@@ -138,17 +142,20 @@ lib/export.mjs        合集与索引
 python/asr_funasr.py  FunASR 转写脚本
 python/render.py      docx / xlsx 渲染
 skills/video-to-script/SKILL.md  给 agent 的工作流说明
-test/                 单测与集成夹具
+test/                 单测、接口冒烟、客户端渲染冒烟
 ```
 
 跑测试：`node --test "test/*.test.mjs"`（需要 Python 3.10+ 与 python-docx/openpyxl 才能跑导出用例；装了 ffmpeg 时媒体用例会跑真抽帧，没装就自动跳过）
 
+改了 `ui.js` 要重新打包：`node build-client.mjs`，然后再重启 DSH。
+
 ## 验证过什么
 
-- 11 个剧本校验用例：场次号、时间码、人物标注、代词、说话人、markdown 污染都覆盖。
-- 5 个媒体用例：真 ffmpeg 探时长、抽 16k wav、纯色硬切能检出场景切换、镜头不够会补到下限。
+- 53 个用例全过：剧本校验 11、媒体 5（真 ffmpeg 抽帧）、工程与时间码 15、依赖自举 5、面板数据层 8、接口冒烟 6、客户端渲染冒烟 3。
 - 真实 FunASR 1.4.29 + torch 2.15 CPU：用中文 TTS 音频跑通逐句转写，拿到句级时间戳。
-- 导出用例：生成的 docx 用 python-docx 打开查段落与表格，xlsx 用 openpyxl 查表名、表头与行数。
+- 导出用例：docx 用 python-docx 回读段落与表格，xlsx 用 openpyxl 回读表名、表头与行数。
+- 干净环境模拟：空 `DSH_HOME` 下自动下 ffmpeg（119MB）并校验通过；无 python-docx 时 18 秒建好 `venv-render` 装齐依赖。
+- 面板接口用假 webServer 走了一遍：status / settings / install / reveal 都通，跨站 origin 被挡。
 
 ## 授权
 

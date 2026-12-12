@@ -200,9 +200,9 @@ function VtsPanel(props) {
     }
   }
 
-  const reveal = async (target) => {
+  const reveal = async (target, create) => {
     try {
-      await vtsFetch('/reveal', { path: target })
+      await vtsFetch('/reveal', { path: target, create: Boolean(create) })
     } catch (err) {
       setError(String(err && err.message ? err.message : err))
     }
@@ -295,8 +295,8 @@ function VtsPanel(props) {
           : h('div', { style: { fontSize: 12.5, color: C.dim, lineHeight: '19px' } },
             '还没有项目。在对话里说「把 D:\\剧\\第1-70集 转成剧本，剧名《…》」，或直接调 video_script_init。'),
         h('div', { style: { marginTop: 12, display: 'flex', gap: 12, flexWrap: 'wrap' } },
-          h('button', { type: 'button', style: S.button, onClick: () => reveal(snapshot ? snapshot.outputRoot : '') }, '打开交付目录'),
-          h('button', { type: 'button', style: S.button, onClick: () => reveal(snapshot ? snapshot.settingsPath : '') }, '打开设置文件'),
+          h('button', { type: 'button', style: S.button, onClick: () => reveal(snapshot ? snapshot.outputRoot : '', true) }, '打开交付目录'),
+          h('button', { type: 'button', style: S.button, onClick: () => reveal(snapshot ? snapshot.settingsPath : '', true) }, '打开设置文件'),
         ),
       ),
     ),

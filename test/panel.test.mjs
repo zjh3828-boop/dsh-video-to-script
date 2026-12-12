@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { readSettings } from '../lib/env.mjs'
@@ -74,4 +74,12 @@ test('依赖现状能读出来（ffmpeg 装过就该是 ok）', async () => {
 test('reveal 不存在的路径返回失败，不抛异常', async () => {
   const result = await revealPath(path.join(tmpdir(), 'vts-nope-12345'))
   assert.equal(result.ok, false)
+})
+
+test('reveal 带 create 时先把交付目录建出来', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'vts-reveal-'))
+  const target = path.join(root, '视频转剧本')
+  const result = await revealPath(target, { create: true })
+  assert.equal(result.ok, true)
+  assert.equal(existsSync(target), true)
 })
