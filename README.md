@@ -42,7 +42,7 @@
 
 | 依赖 | 用途 | 说明 |
 | --- | --- | --- |
-| ffmpeg / ffprobe | 抽音轨、抽帧 | 装完放进 PATH，或在设置里写绝对路径 |
+| ffmpeg / ffprobe | 抽音轨、抽帧 | 放进 PATH，或放到 `%DSH_HOME%\video-to-script\bin`，或在设置里写绝对路径 |
 | python + python-docx + openpyxl | 生成 docx / xlsx | DSH 自带运行时里就有；没有的话 `pip install python-docx openpyxl` |
 | FunASR + PyTorch | 语音转写 | 约 3-5GB；`video_script_doctor` 带 `install_asr: true, confirm: true` 可自动装到独立 venv，不污染系统 Python |
 
@@ -103,7 +103,14 @@ skills/video-to-script/SKILL.md  给 agent 的工作流说明
 test/                 单测与假 ffmpeg 夹具
 ```
 
-跑测试：`node --test test/`
+跑测试：`node --test "test/*.test.mjs"`（需要 Python 3.10+ 与 python-docx/openpyxl 才能跑导出用例；装了 ffmpeg 时媒体用例会跑真抽帧，没装就自动跳过）
+
+## 验证过什么
+
+- 11 个剧本校验用例：场次号、时间码、人物标注、代词、说话人、markdown 污染都覆盖。
+- 5 个媒体用例：真 ffmpeg 探时长、抽 16k wav、纯色硬切能检出场景切换、镜头不够会补到下限。
+- 真实 FunASR 1.4.29 + torch 2.15 CPU：用中文 TTS 音频跑通逐句转写，拿到句级时间戳。
+- 导出用例：生成的 docx 用 python-docx 打开查段落与表格，xlsx 用 openpyxl 查表名、表头与行数。
 
 ## 授权
 

@@ -32,6 +32,11 @@
     "短剧"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zjh3828-boop/dsh-video-to-script.git"
+  },
+  "homepage": "https://github.com/zjh3828-boop/dsh-video-to-script#readme",
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" }
   }

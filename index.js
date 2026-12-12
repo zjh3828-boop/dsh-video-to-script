@@ -25,6 +25,7 @@ import {
   findEpisode,
   loadProject,
   projectDirs,
+  sanitizeName,
   saveProject,
 } from './lib/project.mjs'
 import { normalizeEpisodeScript, renderEpisodeScript, SCRIPT_INPUT_SCHEMA, validateEpisodeScript } from './lib/script.mjs'
@@ -98,9 +99,11 @@ function textResult() {
 function pickEpisodes(project, spec) {
   const all = project.episodes.map((episode) => episode.no)
   if (spec === undefined || spec === null || spec === 'all') return all
-  const list = Array.isArray(spec) ? spec.map(Number) : [Number(spec)]
-  const out = list.filter((no) => Number.isFinite(no) && all.includes(no))
-  return out.length ? out : all
+  const list = (Array.isArray(spec) ? spec : [spec]).map(Number).filter((no) => Number.isFinite(no))
+  if (!list.length) return all
+  const unknown = list.filter((no) => !all.includes(no))
+  if (unknown.length) throw new Error(`项目里没有第 ${unknown.join('、')} 集（共 ${all.length} 集）。`)
+  return list
 }
 
 async function withContext(config, work) {
@@ -176,6 +179,17 @@ async function doctor(args) {
     lines.push('')
     lines.push(install.markdown)
     lines.push('')
+    if (install.ok) {
+      const fresh = resolveAsrPython(readSettings())
+      const entry = checks.find((item) => item.name === 'funasr')
+      if (fresh.path && entry) {
+        const { code } = await run(fresh.path, ['-c', 'import funasr'], { timeoutMs: 180000, allowFailure: true })
+        entry.path = fresh.path
+        entry.source = 'venv'
+        entry.ok = code === 0
+        entry.hint = code === 0 ? '' : 'venv 建好了但 import funasr 仍失败，检查日志。'
+      }
+    }
   }
 
   const ready = checks.every((item) => item.ok)
@@ -256,6 +270,22 @@ async function init(args, config) {
     const outputRoot = expandHome(String(args.outputRoot || settings.outputRoot || '')) || defaultOutputRoot(settings)
     const segments = Array.isArray(args.segments) ? args.segments : []
     const episodeCount = Number(args.episodes) || 0
+
+    const existing = path.join(path.resolve(outputRoot), sanitizeName(name))
+    if (exists(path.join(existing, 'project.json'))) {
+      const reused = loadProject(existing)
+      return ok(
+        { root: reused.root, episodes: reused.episodes.length, reused: true },
+        [
+          `## 复用已有项目：${reused.name}`,
+          '',
+          `项目目录：\`${reused.root}\``,
+          `集数：${reused.episodes.length}（已有 project.json，没有重建，之前的进度和设定都在）`,
+          '',
+          '要继续就 `video_script_status` 看进度，或直接 `video_script_media`。',
+        ].join('\n'),
+      )
+    }
 
     const project = await createProject({
       name,
