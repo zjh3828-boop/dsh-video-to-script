@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
 
 const VTS_API = '/api/video-to-script'
 
-const RECOMMENDED = { sceneThreshold: 0.22, minFrames: 8, maxFrames: 18, frameMaxEdge: 800 }
+const RECOMMENDED = { sceneThreshold: 0.22, minFrames: 12, maxFrames: 36, frameMaxEdge: 800 }
 
 const vtsPanel = {
   value: false,
@@ -429,14 +429,14 @@ function VtsPanel() {
               h('span', { style: S.hint }, '越大切点越少；同一场景被切成好几段就调大'),
             ),
             h('div', { style: S.field },
-              h('span', { style: S.label }, '每集最少帧数（推荐 8）'),
+              h('span', { style: S.label }, '每集最少帧数（推荐 12）'),
               h('input', { style: S.input, type: 'number', min: '1', value: draft.minFrames, onChange: setDraftField('minFrames') }),
-              h('span', { style: S.hint }, '镜头少的集按均匀间隔补到这么多帧'),
+              h('span', { style: S.hint }, '镜头少的集按均匀间隔补到这么多帧；100 秒一集的短剧推荐 12'),
             ),
             h('div', { style: S.field },
-              h('span', { style: S.label }, '每集最多帧数（推荐 18）'),
+              h('span', { style: S.label }, '每集最多帧数（推荐 36）'),
               h('input', { style: S.input, type: 'number', min: '1', value: draft.maxFrames, onChange: setDraftField('maxFrames') }),
-              h('span', { style: S.hint }, '镜头多时均匀裁到这么多帧，越多越准也越慢'),
+              h('span', { style: S.hint }, '这部剧 100 秒实测 57 个切点：36 帧覆盖约 6 成，想要每个切点都看就填 57'),
             ),
             h('div', { style: S.field },
               h('span', { style: S.label }, '关键帧最长边（推荐 800 像素）'),
