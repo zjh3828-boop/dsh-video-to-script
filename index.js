@@ -39,7 +39,8 @@ import {
 import { normalizeEpisodeScript, renderEpisodeScript, SCRIPT_INPUT_SCHEMA, validateEpisodeScript } from './lib/script.mjs'
 import { exportProject } from './lib/export.mjs'
 import { ensureAsrPython, ensureFfmpeg, ensureRenderPython, readState } from './lib/provision.mjs'
-import { panelSnapshot, revealPath, sanitizeSettingsPatch, startInstall } from './lib/panel.mjs'
+import { collectProjects, panelSnapshot, revealPath, sanitizeSettingsPatch, startInstall } from './lib/panel.mjs'
+import { rememberProject } from './lib/registry.mjs'
 import { runExport, runMedia, runTranscribe } from './lib/pipeline.mjs'
 
 const PKG = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
@@ -106,6 +107,37 @@ function textResult() {
       }
       return [{ type: 'text', text: JSON.stringify(value, null, 2) }]
     },
+  }
+}
+
+/**
+ * 找项目：给了路径就用它；没给就把「设置里的交付根目录 + 桌面默认目录 + 建过的项目登记表」
+ * 一起扫一遍，取最近更新的那个。新会话里用户只说「转写剧本」时，靠这个接上之前建的项目。
+ */
+function desktopOutputRoot() {
+  const home = process.env.USERPROFILE || process.env.HOME || ''
+  return path.join(home, 'Desktop', '视频转剧本')
+}
+
+function resolveProject(projectArg, settings) {
+  const given = String(projectArg || '').trim()
+  if (given) {
+    const project = loadProject(given)
+    rememberProject(project.root)
+    return { project, implicit: false }
+  }
+  const configured = expandHome(String(settings.outputRoot || '')) || defaultOutputRoot(settings)
+  const roots = [...new Set([configured, desktopOutputRoot()])]
+  const projects = collectProjects(roots)
+  if (!projects.length) {
+    throw new Error(`还没找到项目。先给视频文件夹路径建一个（video_script_init），或在面板里点「新建项目」。已扫过：${roots.join('、')}`)
+  }
+  const latest = projects[0]
+  rememberProject(latest.root)
+  return {
+    project: loadProject(latest.root),
+    implicit: true,
+    note: `用的是最近更新的项目：${latest.name}（${latest.root}）`,
   }
 }
 
@@ -304,6 +336,7 @@ async function init(args, config) {
       only,
     })
 
+    rememberProject(project.root)
     const numbers = project.episodes.map((episode) => episode.no)
     const compact = numbers.length > 12 ? `${numbers.slice(0, 6).join('、')}…第${numbers[numbers.length - 1]}集` : numbers.map((no) => `第${no}集`).join('、')
     const lines = [
@@ -337,12 +370,13 @@ async function media(args, config) {
     } catch (error) {
       return fail(`ffmpeg 用不了：${String(error && error.message ? error.message : error)}\n（设置 autoInstall: true 时插件会自己下静态包到 %DSH_HOME%\\video-to-script\\bin。）`)
     }
-    const project = loadProject(args.project)
+    const resolved = resolveProject(args.project, settings)
+    const project = resolved.project
     const selected = pickEpisodes(project, args.episodes)
     const threshold = Number.isFinite(Number(args.threshold)) ? Number(args.threshold) : Number(settings.sceneThreshold)
     const results = await runMedia(project, selected, { settings, ffmpeg, threshold, force: Boolean(args.force) })
 
-    const lines = ['## 抽音轨 + 关键帧', '']
+    const lines = ['## 抽音轨 + 关键帧', '', ...(resolved.note ? [`> ${resolved.note}`] : [])]
     for (const item of results) {
       lines.push(`### 第${item.no}集`, '')
       lines.push(`音轨：\`${path.relative(project.root, item.audio)}\`${item.reused ? '（复用）' : ''}`)
@@ -358,7 +392,8 @@ async function media(args, config) {
 
 async function transcribeTool(args, config) {
   return withContext(config, async ({ settings }) => {
-    const project = loadProject(args.project)
+    const resolved = resolveProject(args.project, settings)
+    const project = resolved.project
     const selected = pickEpisodes(project, args.episodes)
     let asrPython
     try {
@@ -374,7 +409,7 @@ async function transcribeTool(args, config) {
       settings.hotwords = args.hotwords
     }
     const results = await runTranscribe(project, selected, { settings, python: asrPython.path, force: Boolean(args.force) })
-    const lines = ['## 逐句转写', '']
+    const lines = ['## 逐句转写', '', ...(resolved.note ? [`> ${resolved.note}`] : [])]
     for (const item of results) {
       if (item.skipped) {
         lines.push(`- 第${item.no}集：${item.reason}`)
@@ -418,7 +453,8 @@ function applyNameAliases(episode, aliases) {
 
 async function write(args, config) {
   return withContext(config, async ({ settings }) => {
-    const project = loadProject(args.project)
+    const resolved = resolveProject(args.project, settings)
+    const project = resolved.project
     const no = Number(args.episode)
     if (!Number.isFinite(no)) return fail('要给 episode：集号。')
     const episode = findEpisode(project, no)
@@ -458,7 +494,7 @@ async function write(args, config) {
     const body = renderIssues(no, issues, stats, '')
     return ok(
       { written: true, file: outFile, errors, warnings, issues, stats },
-      [head, '', `文件：\`${outFile}\``, '', body].filter(Boolean).join('\n'),
+      [head, '', ...(resolved.note ? [`> ${resolved.note}`, ''] : []), `文件：\`${outFile}\``, '', body].filter(Boolean).join('\n'),
     )
   })
 }
@@ -491,7 +527,8 @@ function renderIssues(no, issues, stats, tail) {
 
 async function exportTool(args, config) {
   return withContext(config, async ({ settings }) => {
-    const project = loadProject(args.project)
+    const resolved = resolveProject(args.project, settings)
+    const project = resolved.project
     let python
     try {
       python = await ensureRenderPython({ ...settings, ...(args.python ? { pythonPath: args.python } : {}) })
@@ -508,6 +545,7 @@ async function exportTool(args, config) {
     const lines = [
       '## 交付物已生成',
       '',
+      ...(resolved.note ? [`> ${resolved.note}`, ''] : []),
       ...result.written.map((file) => `- \`${file}\``),
       '',
       `共 ${result.stats.episodes} 集、${result.stats.lines} 句台词。`,
@@ -532,9 +570,46 @@ async function exportTool(args, config) {
 
 /* ------------------------------------------------------------------ status */
 
+async function projectsTool(args, config) {
+  return withContext(config, async ({ settings }) => {
+    const configured = expandHome(String(args.root || settings.outputRoot || '')) || defaultOutputRoot(settings)
+    const roots = [...new Set([configured, desktopOutputRoot()])]
+    const projects = collectProjects(roots)
+    if (!projects.length) {
+      return ok(
+        { outputRoot: configured, projects: [] },
+        [
+          '## 还没有项目',
+          '',
+          `扫过这些目录：${roots.map((root) => `\`${root}\``).join('、')}`,
+          '',
+          '先给视频文件夹路径建一个（`video_script_init`），或者在面板里点「新建项目」。',
+        ].join('\n'),
+      )
+    }
+    const lines = [
+      '## 项目列表（按最近更新排序）',
+      '',
+      `扫过：${roots.map((root) => `\`${root}\``).join('、')}`,
+      '',
+      '| 剧名 | 集数 | 抽帧 | 转写 | 剧本 | 已导出 | 最近更新 | 路径 |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- |',
+    ]
+    for (const item of projects) {
+      const ready = item.ready || {}
+      const updated = String(item.updatedAt || '').slice(0, 16).replace('T', ' ')
+      lines.push(`| ${item.name} | ${ready.episodes || item.episodes} | ${ready.withFrames || 0} | ${ready.withTranscript || 0} | ${ready.withScript || 0} | ${item.exported ? '是' : '—'} | ${updated || '—'} | \`${item.root}\` |`)
+    }
+    lines.push('')
+    lines.push(`**最近的是第一行**：\`${projects[0].root}\`。后续工具不带 \`project\` 参数时就用它。`)
+    return ok({ outputRoot: configured, roots, projects }, lines.join('\n'))
+  })
+}
+
 async function status(args, config) {
-  return withContext(config, async () => {
-    const project = loadProject(args.project)
+  return withContext(config, async ({ settings }) => {
+    const resolved = resolveProject(args.project, settings)
+    const project = resolved.project
     const rows = project.episodes.map((episode) => {
       const state = episodeState(project, episode)
       return { no: episode.no, ...state }
@@ -545,6 +620,7 @@ async function status(args, config) {
     const lines = [
       `## ${project.name}`,
       '',
+      ...(resolved.note ? [`> ${resolved.note}`, ''] : []),
       `项目：\`${project.root}\``,
       `进度：抽帧 ${mediaDone}/${rows.length}，转写 ${transcribed}/${rows.length}，剧本 ${done}/${rows.length}`,
       '',
@@ -769,6 +845,7 @@ async function createProjectFromPanel(body) {
     ffprobe: ffmpeg ? ffmpeg.ffprobe : null,
     only: body.only || null,
   })
+  rememberProject(project.root)
   return { ok: true, root: project.root, name: project.name, episodes: project.episodes.length, numbers: project.episodes.map((e) => e.no) }
 }
 
@@ -974,7 +1051,7 @@ export function apply(ctx, config = {}) {
           threshold: { type: 'number', description: '场景切换阈值，默认取设置里的 0.22。' },
           force: { type: 'boolean', description: 'true 时重抽，不复用已有音轨。' },
         },
-        required: ['project'],
+        
       },
       timeoutMs: 120 * 60 * 1000,
       execute: (args) => media(args || {}, config),
@@ -995,7 +1072,7 @@ export function apply(ctx, config = {}) {
           force: { type: 'boolean', description: 'true 时重新转写。' },
           python: { type: 'string', description: '临时指定装好 funasr 的解释器。' },
         },
-        required: ['project'],
+        
       },
       timeoutMs: 120 * 60 * 1000,
       execute: (args) => transcribeTool(args || {}, config),
@@ -1017,7 +1094,7 @@ export function apply(ctx, config = {}) {
           script: SCRIPT_INPUT_SCHEMA,
           force: { type: 'boolean', description: 'true 时有 error 也写入。' },
         },
-        required: ['project', 'episode', 'script'],
+        required: ['episode', 'script'],
       },
       timeoutMs: 5 * 60 * 1000,
       execute: (args) => write(args || {}, config),
@@ -1053,7 +1130,7 @@ export function apply(ctx, config = {}) {
             },
           },
         },
-        required: ['project'],
+        
       },
       timeoutMs: 30 * 60 * 1000,
       execute: (args) => exportTool(args || {}, config),
@@ -1064,10 +1141,25 @@ export function apply(ctx, config = {}) {
       parameters: {
         type: 'object',
         properties: { project: PROJECT_PARAM },
-        required: ['project'],
+        
       },
       timeoutMs: 2 * 60 * 1000,
       execute: (args) => status(args || {}, config),
+    },
+    {
+      name: 'video_script_projects',
+      description: [
+        '列出交付目录里已有的视频转剧本项目：剧名、集数、抽帧/转写/剧本进度、是否已导出、最近更新时间，最近更新的排第一。',
+        '新会话、或者用户说「继续转写 / 写剧本 / 导出」但没给项目路径时，先调它；后续工具不带 project 参数就会用第一行那个项目。',
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          root: { type: 'string', description: '交付根目录，默认取设置里的 outputRoot（桌面\\视频转剧本）。' },
+        },
+      },
+      timeoutMs: 2 * 60 * 1000,
+      execute: (args) => projectsTool(args || {}, config),
     },
   ]
 

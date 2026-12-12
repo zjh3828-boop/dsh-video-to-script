@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { readSettings } from '../lib/env.mjs'
-import { depsStatus, listProjects, publicSettings, revealPath, sanitizeSettingsPatch } from '../lib/panel.mjs'
+import { depsStatus, latestProject, listProjects, publicSettings, revealPath, sanitizeSettingsPatch } from '../lib/panel.mjs'
 import { makeFakeProject } from './helpers.mjs'
 
 test('设置白名单：不认识的字段丢掉', () => {
@@ -69,6 +69,33 @@ test('依赖现状能读出来（ffmpeg 装过就该是 ok）', async () => {
   assert.ok(deps.ffmpeg.path)
   assert.match(String(deps.ffmpeg.version), /\d+\.\d+/)
   assert.equal(typeof deps.asr.ok, 'boolean')
+})
+
+test('项目列表按更新时间倒序，能取到最近的项目', () => {
+  const previous = process.env.DSH_HOME
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'vts-home-'))
+  process.env.DSH_HOME = fakeHome
+  try {
+    const parent = mkdtempSync(path.join(tmpdir(), 'vts-latest-'))
+    const first = makeFakeProject(path.join(parent, '旧项目'), { episodes: 2, name: '旧项目' })
+    const second = makeFakeProject(path.join(parent, '新项目'), { episodes: 3, name: '新项目' })
+    const oldFile = path.join(first.root, 'project.json')
+    const newFile = path.join(second.root, 'project.json')
+    const oldJson = JSON.parse(readFileSync(oldFile, 'utf8'))
+    oldJson.updatedAt = '2026-12-01T00:00:00.000Z'
+    writeFileSync(oldFile, JSON.stringify(oldJson))
+    const newJson = JSON.parse(readFileSync(newFile, 'utf8'))
+    newJson.updatedAt = '2026-12-12T00:00:00.000Z'
+    writeFileSync(newFile, JSON.stringify(newJson))
+
+    const latest = latestProject(parent)
+    assert.ok(latest)
+    assert.equal(latest.project.name, '新项目')
+    assert.equal(latest.projects[0].name, '新项目')
+    assert.equal(latest.projects.length, 2)
+  } finally {
+    process.env.DSH_HOME = previous
+  }
 })
 
 test('reveal 不存在的路径返回失败，不抛异常', async () => {
