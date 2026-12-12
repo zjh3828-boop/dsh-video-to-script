@@ -268,7 +268,7 @@ function VtsPanel() {
       const payload = { ...draft, hotwords: String(draft.hotwordsText || '').split(/[\s,，]+/).filter(Boolean) }
       const data = await vtsFetch('/settings', payload)
       setSnapshot(data)
-      flash('设置已保存')
+      flash(`设置已保存：新建项目会放到 ${data.outputRoot || draft.outputRoot || '桌面\\视频转剧本'}；已有项目不搬家`)
     } catch (err) {
       setError(String(err && err.message ? err.message : err))
     } finally {
@@ -373,7 +373,8 @@ function VtsPanel() {
     ),
 
     h('div', { style: S.section },
-      h('div', { style: S.sectionTitle }, '项目', h('span', { style: { color: C.dim, fontWeight: 400 } }, snapshot ? snapshot.outputRoot : '')),
+      h('div', { style: S.sectionTitle }, '项目', h('span', { style: { color: C.dim, fontWeight: 400 } }, snapshot ? `新建项目会放到：${snapshot.outputRoot}` : '')),
+      h('div', { style: S.hint }, '下面卡片的路径是项目实际所在位置，改「交付根目录」只影响以后新建的项目，已有的不会搬。'),
       h('div', { style: S.card },
         snapshot && snapshot.projects && snapshot.projects.length
           ? snapshot.projects.map((project) => h(ProjectCard, {
@@ -386,7 +387,7 @@ function VtsPanel() {
           }))
           : h('div', { style: { fontSize: 12.5, color: C.dim, lineHeight: '19px' } }, '还没有项目，用上面的「新建项目」建一个。'),
         h('div', { style: { marginTop: 12 } },
-          h('button', { type: 'button', style: S.button, onClick: () => reveal(snapshot ? snapshot.outputRoot : '', true) }, '打开交付目录'),
+          h('button', { type: 'button', style: S.button, onClick: () => reveal(snapshot ? snapshot.outputRoot : '', true) }, '打开新建项目的位置'),
         ),
       ),
     ),
