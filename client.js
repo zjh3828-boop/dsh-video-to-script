@@ -166,39 +166,21 @@ function ProjectCard(props) {
 }
 
 function GuideCard() {
-  const step = (no, title, phrase, note) => h('div', { style: { marginBottom: 16 } },
-    h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 } },
-      h('span', {
-        style: {
-          width: 22, height: 22, borderRadius: 999, background: C.brand, color: C.inverse,
-          fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 auto',
-        },
-      }, String(no)),
-      h('span', { style: { fontSize: 15, fontWeight: 600 } }, title)),
-    h('div', {
-      style: {
-        fontSize: 16.5, fontWeight: 600, lineHeight: '26px', color: C.text, background: C.layer2,
-        border: `1px solid ${C.line2}`, borderRadius: 8, padding: '9px 12px', wordBreak: 'break-all',
-      },
-    }, phrase),
-    note ? h('div', { style: { fontSize: 11.5, color: C.dim, marginTop: 5 } }, note) : null)
+  const box = (text, size) => h('div', {
+    style: {
+      fontSize: size || 18, fontWeight: 700, lineHeight: '30px', color: C.text, background: C.layer2,
+      border: `1px solid ${C.line2}`, borderRadius: 8, padding: '12px 14px', wordBreak: 'break-all',
+    },
+  }, text)
 
-  return h('div', { style: { ...S.card, padding: '16px 16px 6px' } },
-    h('div', { style: { fontSize: 17, fontWeight: 700, marginBottom: 4 } }, '设置好后，回到对话说'),
-    h('div', { style: { fontSize: 12, color: C.dim, marginBottom: 14 } }, '照下面这几句打，一句一句来'),
-    step(1, '建项目', '把 D:\\剧\\第1-70集 做成剧本，剧名《高考前夜》', '面板已经建过，跳到第 2 步'),
-    step(2, '抽帧 + 转写', '《高考前夜》抽帧、转写', '也可以在面板点「抽帧」「转写」'),
-    step(3, '写剧本', '把《高考前夜》第 1 集写成剧本', '这步只能在对话里做，面板不做'),
-    step(4, '导出交付物', '《高考前夜》导出交付物', '导出 docx 和 xlsx'),
-    h('div', { style: { borderTop: `1px solid ${C.line}`, paddingTop: 12, marginBottom: 12 } },
-      h('div', { style: { fontSize: 13.5, fontWeight: 600, marginBottom: 6 } }, '想一句话全包：'),
-      h('div', {
-        style: {
-          fontSize: 15.5, fontWeight: 600, lineHeight: '24px', background: C.layer2,
-          border: `1px solid ${C.line2}`, borderRadius: 8, padding: '8px 12px',
-        },
-      }, '把 D:\\剧\\第1-70集 做成剧本，剧名《XX》，做完导出'),
-      h('div', { style: { fontSize: 11.5, color: C.dim, marginTop: 8 } }, '忘了剧名就说「先看有哪些项目」。')),
+  return h('div', { style: { ...S.card, padding: '18px 16px' } },
+    h('div', { style: { fontSize: 12.5, color: C.dim, marginBottom: 6 } }, '下面框里是「发给对话里 AI 的话」，不是按钮'),
+    h('div', { style: { fontSize: 19, fontWeight: 700, lineHeight: '28px', marginBottom: 4 } }, '设好保存后，回对话发这一句'),
+    h('div', { style: { fontSize: 12, color: C.dim, marginBottom: 12 } }, '一次说完，它会自己建项目、抽帧、转写、写剧本、导出'),
+    box('把 D:\\剧\\第1-70集 做成剧本，剧名《高考前夜》，抽帧、转写、写剧本、导出一次做完'),
+    h('div', { style: { fontSize: 12, color: C.dim, margin: '14px 0 8px' } }, '项目已经在面板建过，换成这句：'),
+    box('《高考前夜》继续做完：抽帧、转写、写剧本、导出', 15),
+    h('div', { style: { fontSize: 12, color: C.dim, marginTop: 12 } }, '忘了剧名：先说「看下有哪些项目」。'),
   )
 }
 
