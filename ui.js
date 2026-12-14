@@ -44,7 +44,10 @@ const C = {
 }
 
 const S = {
-  page: { padding: '16px 16px 32px', maxWidth: 880, margin: '0 auto', color: C.text, fontSize: 13.5 },
+  page: { padding: '16px 16px 32px', maxWidth: 1240, margin: '0 auto', color: C.text, fontSize: 13.5 },
+  layout: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 380px', gap: 24, alignItems: 'start' },
+  column: { minWidth: 0 },
+  side: { position: 'sticky', top: 16 },
   head: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 },
   title: { fontSize: 16, fontWeight: 600 },
   section: { marginTop: 18 },
@@ -142,6 +145,43 @@ function ProjectCard(props) {
         h('div', { style: { ...S.hint, marginTop: 6 } }, `${job.kind === 'media' ? '抽帧' : job.kind === 'transcribe' ? '转写' : '导出'} ${job.done || 0}/${job.total}`),
         h('div', { style: S.bar }, h('div', { style: S.barFill(job.total ? job.done / job.total : 0) })))
       : null,
+  )
+}
+
+function GuideCard() {
+  const step = (no, title, phrase, note) => h('div', { style: { marginBottom: 16 } },
+    h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 } },
+      h('span', {
+        style: {
+          width: 22, height: 22, borderRadius: 999, background: C.brand, color: C.inverse,
+          fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 auto',
+        },
+      }, String(no)),
+      h('span', { style: { fontSize: 15, fontWeight: 600 } }, title)),
+    h('div', {
+      style: {
+        fontSize: 16.5, fontWeight: 600, lineHeight: '26px', color: C.text, background: C.layer2,
+        border: `1px solid ${C.line2}`, borderRadius: 8, padding: '9px 12px', wordBreak: 'break-all',
+      },
+    }, phrase),
+    note ? h('div', { style: { fontSize: 11.5, color: C.dim, marginTop: 5 } }, note) : null)
+
+  return h('div', { style: { ...S.card, padding: '16px 16px 6px' } },
+    h('div', { style: { fontSize: 17, fontWeight: 700, marginBottom: 4 } }, '设置好后，回到对话说'),
+    h('div', { style: { fontSize: 12, color: C.dim, marginBottom: 14 } }, '照下面这几句打，一句一句来'),
+    step(1, '建项目', '把 D:\\剧\\第1-70集 做成剧本，剧名《高考前夜》', '面板已经建过，跳到第 2 步'),
+    step(2, '抽帧 + 转写', '《高考前夜》抽帧、转写', '也可以在面板点「抽帧」「转写」'),
+    step(3, '写剧本', '把《高考前夜》第 1 集写成剧本', '这步只能在对话里做，面板不做'),
+    step(4, '导出交付物', '《高考前夜》导出交付物', '导出 docx 和 xlsx'),
+    h('div', { style: { borderTop: `1px solid ${C.line}`, paddingTop: 12, marginBottom: 12 } },
+      h('div', { style: { fontSize: 13.5, fontWeight: 600, marginBottom: 6 } }, '想一句话全包：'),
+      h('div', {
+        style: {
+          fontSize: 15.5, fontWeight: 600, lineHeight: '24px', background: C.layer2,
+          border: `1px solid ${C.line2}`, borderRadius: 8, padding: '8px 12px',
+        },
+      }, '把 D:\\剧\\第1-70集 做成剧本，剧名《XX》，做完导出'),
+      h('div', { style: { fontSize: 11.5, color: C.dim, marginTop: 8 } }, '忘了剧名就说「先看有哪些项目」。')),
   )
 }
 
@@ -274,6 +314,8 @@ function VtsPanel() {
   const setFormField = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }))
 
   return h('div', { style: S.page },
+    h('div', { style: S.layout },
+    h('div', { style: S.column },
     h('div', { style: S.head },
       h(VtsIcon, { size: 28 }),
       h('div', { style: S.title }, '视频转剧本'),
@@ -365,6 +407,9 @@ function VtsPanel() {
     ),
 
     toast ? h('div', { style: { ...S.hint, color: C.success, marginTop: 10 } }, toast) : null,
+    ),
+    h(GuideCard),
+    ),
   )
 }
 
