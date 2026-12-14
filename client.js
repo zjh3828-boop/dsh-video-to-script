@@ -140,6 +140,7 @@ function EnvChips(props) {
 
 function ProjectCard(props) {
   const { project, onReveal, onRun, onDelete, job } = props
+  const [confirming, setConfirming] = React.useState(false)
   const ready = project.ready || { episodes: project.episodes, withFrames: 0, withTranscript: 0, withScript: 0 }
   const runningThis = job && job.root === project.root && !job.finishedAt
   return h('div', { style: S.project },
@@ -150,12 +151,22 @@ function ProjectCard(props) {
           `${ready.episodes} 集　抽帧 ${ready.withFrames}　转写 ${ready.withTranscript}　剧本 ${ready.withScript}${project.exported ? '　已导出' : ''}`),
         h('div', { style: { fontSize: 11, color: C.dim, marginTop: 2, fontFamily: 'ui-monospace, Consolas, monospace', wordBreak: 'break-all' } }, project.root),
       ),
-      h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' } },
-        h('button', { type: 'button', style: S.button, onClick: () => onReveal(project.root) }, '目录'),
-        h('button', { type: 'button', style: { ...S.primary, padding: '4px 12px' }, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'all') }, runningThis ? '处理中…' : '开始'),
-        h('button', { type: 'button', style: S.button, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'export') }, '导出'),
-        h('button', { type: 'button', style: { ...S.button, color: C.error }, disabled: Boolean(runningThis), onClick: () => onDelete(project) }, '删除'),
-      ),
+      confirming
+        ? h('div', { style: { display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'flex-end' } },
+          h('span', { style: { fontSize: 12, color: C.error } }, '删掉整个项目？'),
+          h('button', {
+            type: 'button',
+            style: { ...S.button, borderColor: C.error, color: C.error },
+            onClick: () => { setConfirming(false); onDelete(project) },
+          }, '确认删除'),
+          h('button', { type: 'button', style: S.button, onClick: () => setConfirming(false) }, '取消'),
+        )
+        : h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' } },
+          h('button', { type: 'button', style: S.button, onClick: () => onReveal(project.root) }, '目录'),
+          h('button', { type: 'button', style: { ...S.primary, padding: '4px 12px' }, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'all') }, runningThis ? '处理中…' : '开始'),
+          h('button', { type: 'button', style: S.button, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'export') }, '导出'),
+          h('button', { type: 'button', style: { ...S.button, color: C.error }, disabled: Boolean(runningThis), onClick: () => setConfirming(true) }, '删除'),
+        ),
     ),
     runningThis && job.total
       ? h('div', null,
@@ -277,10 +288,6 @@ function VtsPanel() {
   }
 
   const remove = async (project) => {
-    const ok = typeof window !== 'undefined' && typeof window.confirm === 'function'
-      ? window.confirm(`删除「${project.name}」？\n整个项目文件夹会被删掉（视频源不动）。`)
-      : true
-    if (!ok) return
     try {
       await vtsFetch('/delete', { root: project.root })
       flash(`已删除「${project.name}」`)

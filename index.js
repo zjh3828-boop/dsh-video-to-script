@@ -1038,6 +1038,9 @@ function buildPanelRoutes(ctx) {
     postRoute('/api/video-to-script/delete', async (body) => {
       const root = path.resolve(String(body.root || ''))
       if (!root || !existsSync(path.join(root, 'project.json'))) return { ok: false, message: '没找到这个项目' }
+      if (currentJob && !currentJob.finishedAt && path.resolve(currentJob.root) === root) {
+        return { ok: false, message: '这个项目正在跑任务，等它结束再删' }
+      }
       rmSync(root, { recursive: true, force: true })
       forgetProject(root)
       return { ok: true, root }
