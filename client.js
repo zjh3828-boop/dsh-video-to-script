@@ -189,6 +189,7 @@ function VtsPanel() {
   const [creating, setCreating] = React.useState(false)
   const [update, setUpdate] = React.useState(null)
   const [updating, setUpdating] = React.useState(false)
+  const [engineHint, setEngineHint] = React.useState('')
   const polling = React.useRef(null)
 
   const load = React.useCallback(async () => {
@@ -316,11 +317,17 @@ function VtsPanel() {
   // 写剧本方式：点一下就存，跟下面「保存设置」没关系
   const pickEngine = async (engine) => {
     setBusy('engine')
+    setEngineHint('保存中…')
     try {
       const data = await vtsFetch('/settings', { writeEngine: engine })
       setSnapshot(data)
-      flash(engine === 'direct' ? '已选：直调（快）' : engine === 'agent' ? '已选：Agent（质量高）' : '已取消，默认 Agent')
+      const saved = data && data.settings ? data.settings.writeEngine : engine
+      const text = saved === 'direct' ? '✓ 直调' : saved === 'agent' ? '✓ Agent' : '✓ 默认 Agent'
+      setEngineHint(text)
+      flash(`写剧本方式已保存：${saved === 'direct' ? '直调（快）' : saved === 'agent' ? 'Agent（质量高）' : '默认 Agent'}`)
+      setTimeout(() => setEngineHint(''), 2500)
     } catch (err) {
+      setEngineHint('')
       setError(String(err && err.message ? err.message : err))
     } finally {
       setBusy('')
@@ -432,11 +439,14 @@ function VtsPanel() {
               'aria-pressed': active,
               style: active
                 ? { ...S.button, background: C.brand, borderColor: C.brand, color: C.inverse, fontWeight: 600 }
-                : { ...S.button, color: C.dim },
+                : busy === 'engine' ? { ...S.button, color: C.dim, opacity: 0.6 } : { ...S.button, color: C.dim },
               disabled: busy === 'engine',
               onClick: () => pickEngine(active ? '' : engine),
-            }, engine === 'agent' ? 'Agent' : '直调')
-          })),
+            }, engine === 'agent' ? (active ? '✓ Agent' : 'Agent') : (active ? '✓ 直调' : '直调'))
+          }),
+          engineHint
+            ? h('span', { style: { fontSize: 11.5, color: C.success, marginLeft: 2 } }, engineHint)
+            : null),
       ),
       h('div', { style: S.card },
         snapshot && snapshot.projects && snapshot.projects.length
@@ -481,7 +491,13 @@ function VtsPanel() {
         : null,
     ),
 
-    toast ? h('div', { style: { ...S.hint, color: C.success, marginTop: 10 } }, toast) : null,
+    toast ? h('div', {
+      style: {
+        position: 'fixed', right: 20, bottom: 20, zIndex: 10, background: C.layer1, color: C.text,
+        border: `1px solid ${C.line2}`, borderRadius: 8, padding: '8px 14px', fontSize: 12.5,
+        boxShadow: '0 6px 20px rgba(0,0,0,0.18)',
+      },
+    }, toast) : null,
   )
 }
 
