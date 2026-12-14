@@ -187,6 +187,8 @@ function VtsPanel() {
   const [draft, setDraft] = React.useState(null)
   const [form, setForm] = React.useState({ name: '', source: '', only: '', outputRoot: '', hotwords: '' })
   const [creating, setCreating] = React.useState(false)
+  const [update, setUpdate] = React.useState(null)
+  const [updating, setUpdating] = React.useState(false)
   const polling = React.useRef(null)
 
   const load = React.useCallback(async () => {
@@ -311,6 +313,33 @@ function VtsPanel() {
     }
   }
 
+  const checkUpdates = async () => {
+    setBusy('update')
+    try {
+      const data = await vtsFetch('/update-check', {})
+      setUpdate(data)
+      flash(data.message)
+    } catch (err) {
+      setError(String(err && err.message ? err.message : err))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const runUpdate = async () => {
+    setUpdating(true)
+    try {
+      const data = await vtsFetch('/update-apply', {})
+      flash(data.message || '已更新')
+      setUpdate(null)
+      await load()
+    } catch (err) {
+      setError(String(err && err.message ? err.message : err))
+    } finally {
+      setUpdating(false)
+    }
+  }
+
   const setDraftField = (key) => (event) => {
     const value = event && event.target ? event.target.value : event
     setDraft((current) => ({ ...(current || {}), [key]: value }))
@@ -322,7 +351,13 @@ function VtsPanel() {
       h(VtsIcon, { size: 28 }),
       h('div', { style: S.title }, '视频转剧本'),
       snapshot ? h('span', { style: { fontSize: 11, color: C.dim } }, `v${snapshot.version || ''}`) : null,
-      h('div', { style: { marginLeft: 'auto' } },
+      h('div', { style: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 } },
+        update && update.behind && update.git
+          ? h('button', { type: 'button', style: { ...S.primary, padding: '4px 10px' }, disabled: updating, onClick: runUpdate },
+            updating ? '更新中…' : `更新到 v${update.remote}`)
+          : null,
+        h('button', { type: 'button', style: S.button, disabled: busy === 'update', onClick: checkUpdates },
+          busy === 'update' ? '检查中…' : '检查更新'),
         h(EnvChips, { deps, installing, onInstall: install })),
     ),
     error ? h('div', {

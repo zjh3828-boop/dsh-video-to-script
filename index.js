@@ -43,6 +43,7 @@ import { collectProjects, panelSnapshot, revealPath, sanitizeSettingsPatch, star
 import { forgetProject, rememberProject } from './lib/registry.mjs'
 import { runExport, runMedia, runTranscribe } from './lib/pipeline.mjs'
 import { runWriteScripts } from './lib/studio.mjs'
+import { applyUpdate, checkUpdate } from './lib/update.mjs'
 
 const PKG = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -1078,6 +1079,14 @@ function buildPanelRoutes(ctx) {
     postRoute('/api/video-to-script/reveal', async (body) => {
       const result = await revealPath(String(body.path || ''), { create: Boolean(body.create) })
       return result.ok ? { ok: true, path: result.path } : { ok: false, message: result.message }
+    }),
+    postRoute('/api/video-to-script/update-check', async () => {
+      const result = await checkUpdate()
+      return { ok: true, ...result }
+    }),
+    postRoute('/api/video-to-script/update-apply', async () => {
+      const result = applyUpdate()
+      return result.ok ? { ok: true, ...result } : { ok: false, message: result.message }
     }),
   ]
 }
