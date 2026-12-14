@@ -810,6 +810,7 @@ function describeJob() {
   if (!currentJob) return null
   return {
     kind: currentJob.kind,
+    phase: currentJob.phase || '',
     root: currentJob.root,
     name: currentJob.name,
     total: currentJob.total,
@@ -889,7 +890,62 @@ async function startPanelJob(body, ctx) {
   currentJob = job
 
   const task = (async () => {
-    if (step === 'media') {
+    const visionServices = async () => {
+      const services = liveModel(ctx)
+      if (!services.llm || !services.attachments) {
+        throw new Error('当前 DSH 版本不支持在插件里调模型，换新版 DSH 再试')
+      }
+      if (!services.provider || !services.model) {
+        throw new Error('没取到当前模型：先在对话里随便发一句，再回来点')
+      }
+      const info = await services.llm.resolveModelInfo(services.provider, services.model)
+      const modalities = (info && info.inputModalities) || []
+      if (!modalities.includes('image')) {
+        throw new Error(`当前模型「${services.model}」不看图，写剧本要选支持图片的模型`)
+      }
+      return services
+    }
+    if (step === 'all') {
+      job.phase = '抽帧'
+      const ffmpeg = await ensureFfmpeg(settings)
+      await runMedia(project, episodes, {
+        settings,
+        ffmpeg,
+        threshold: Number(settings.sceneThreshold),
+        force: false,
+        onProgress: (progress) => {
+          job.done = progress.index - 1
+          job.current = progress.episode
+        },
+      })
+      job.phase = '转写'
+      job.done = 0
+      const asr = await ensureAsrPython(settings)
+      await runTranscribe(project, episodes, {
+        settings,
+        python: asr.path,
+        force: false,
+        onProgress: (progress) => {
+          job.done = progress.index - 1
+          job.current = progress.episode
+        },
+      })
+      job.phase = '写剧本'
+      job.done = 0
+      const services = await visionServices()
+      const results = await runWriteScripts(project, episodes, {
+        settings,
+        llm: services.llm,
+        attachments: services.attachments,
+        provider: services.provider,
+        model: services.model,
+        onProgress: (progress) => {
+          job.done = progress.index - 1
+          job.current = progress.episode
+        },
+      })
+      job.message = `写完 ${results.length} 集`
+    } else if (step === 'media') {
       const ffmpeg = await ensureFfmpeg(settings)
       await runMedia(project, episodes, {
         settings,
@@ -916,18 +972,7 @@ async function startPanelJob(body, ctx) {
       const python = await ensureRenderPython(settings)
       await runExport(project, { python: python.path })
     } else if (step === 'write') {
-      const services = liveModel(ctx)
-      if (!services.llm || !services.attachments) {
-        throw new Error('当前 DSH 版本不支持在插件里调模型，换新版 DSH 再试')
-      }
-      if (!services.provider || !services.model) {
-        throw new Error('没取到当前模型：先在对话里随便发一句，再回来点「写剧本」')
-      }
-      const info = await services.llm.resolveModelInfo(services.provider, services.model)
-      const modalities = (info && info.inputModalities) || []
-      if (!modalities.includes('image')) {
-        throw new Error(`当前模型「${services.model}」不看图，写剧本要选支持图片的模型`)
-      }
+      const services = await visionServices()
       const results = await runWriteScripts(project, episodes, {
         settings,
         llm: services.llm,

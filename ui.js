@@ -135,16 +135,14 @@ function ProjectCard(props) {
       ),
       h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' } },
         h('button', { type: 'button', style: S.button, onClick: () => onReveal(project.root) }, '目录'),
-        h('button', { type: 'button', style: S.button, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'media') }, '抽帧'),
-        h('button', { type: 'button', style: S.button, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'transcribe') }, '转写'),
-        h('button', { type: 'button', style: S.button, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'write') }, '写剧本'),
+        h('button', { type: 'button', style: { ...S.primary, padding: '4px 12px' }, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'all') }, runningThis ? '处理中…' : '开始'),
         h('button', { type: 'button', style: S.button, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'export') }, '导出'),
         h('button', { type: 'button', style: { ...S.button, color: C.error }, disabled: Boolean(runningThis), onClick: () => onDelete(project) }, '删除'),
       ),
     ),
     runningThis && job.total
       ? h('div', null,
-        h('div', { style: { ...S.hint, marginTop: 6 } }, `${({ media: '抽帧', transcribe: '转写', write: '写剧本', export: '导出' })[job.kind] || job.kind} ${job.done || 0}/${job.total}`),
+        h('div', { style: { ...S.hint, marginTop: 6 } }, `${job.phase || ({ media: '抽帧', transcribe: '转写', write: '写剧本', all: '处理', export: '导出' })[job.kind] || job.kind} ${job.done || 0}/${job.total}`),
         h('div', { style: S.bar }, h('div', { style: S.barFill(job.total ? job.done / job.total : 0) })))
       : null,
     !runningThis && job && job.root === project.root && job.error
