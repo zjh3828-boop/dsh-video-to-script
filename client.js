@@ -321,6 +321,7 @@ function VtsPanel() {
     h('div', { style: S.head },
       h(VtsIcon, { size: 28 }),
       h('div', { style: S.title }, '视频转剧本'),
+      snapshot ? h('span', { style: { fontSize: 11, color: C.dim } }, `v${snapshot.version || ''}`) : null,
       h('div', { style: { marginLeft: 'auto' } },
         h(EnvChips, { deps, installing, onInstall: install })),
     ),
