@@ -184,7 +184,6 @@ function VtsPanel() {
         minFrames: data.settings.minFrames,
         maxFrames: data.settings.maxFrames,
         frameMaxEdge: data.settings.frameMaxEdge,
-        writeEngine: data.settings.writeEngine || 'agent',
       })
       setForm((current) => ({
         ...current,
@@ -210,8 +209,7 @@ function VtsPanel() {
   const deps = (snapshot && snapshot.deps) || {}
   const job = snapshot && snapshot.job
   const installing = (snapshot && snapshot.installing) || []
-  const dirty = Boolean(draft && snapshot && (NUMBER_KEYS.some((key) => Number(draft[key]) !== Number(snapshot.settings[key]))
-    || (draft.writeEngine || 'agent') !== (snapshot.settings.writeEngine || 'agent')))
+  const dirty = Boolean(draft && snapshot && NUMBER_KEYS.some((key) => Number(draft[key]) !== Number(snapshot.settings[key])))
 
   const pick = async (key) => {
     try {
@@ -291,6 +289,20 @@ function VtsPanel() {
       const data = await vtsFetch('/settings', { ...draft })
       setSnapshot(data)
       flash('设置已保存')
+    } catch (err) {
+      setError(String(err && err.message ? err.message : err))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  // 写剧本方式：点一下就存，跟下面「保存设置」没关系
+  const pickEngine = async (engine) => {
+    setBusy('engine')
+    try {
+      const data = await vtsFetch('/settings', { writeEngine: engine })
+      setSnapshot(data)
+      flash(engine === 'direct' ? '已选：直调（快）' : engine === 'agent' ? '已选：Agent（质量高）' : '已取消，默认 Agent')
     } catch (err) {
       setError(String(err && err.message ? err.message : err))
     } finally {
@@ -396,7 +408,7 @@ function VtsPanel() {
         h('span', { style: { display: 'flex', alignItems: 'center', gap: 6, fontWeight: 400 } },
           h('span', { style: { fontSize: 11.5, color: C.dim } }, '写剧本'),
           ['agent', 'direct'].map((engine) => {
-            const active = draft && draft.writeEngine === engine
+            const active = Boolean(snapshot && snapshot.settings && snapshot.settings.writeEngine === engine)
             return h('button', {
               key: engine,
               type: 'button',
@@ -404,11 +416,8 @@ function VtsPanel() {
               style: active
                 ? { ...S.button, background: C.brand, borderColor: C.brand, color: C.inverse, fontWeight: 600 }
                 : { ...S.button, color: C.dim },
-              onClick: () => {
-                const next = active ? undefined : engine
-                setDraft((current) => ({ ...(current || {}), writeEngine: next }))
-                flash(next ? `已选：${engine === 'agent' ? 'Agent（质量高）' : '直调（快）'}` : '已取消，默认 Agent')
-              },
+              disabled: busy === 'engine',
+              onClick: () => pickEngine(active ? '' : engine),
             }, engine === 'agent' ? 'Agent' : '直调')
           })),
       ),

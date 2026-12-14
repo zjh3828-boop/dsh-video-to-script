@@ -178,3 +178,13 @@ test('status 带 job 字段，没跑任务时为 null', async () => {
   const { body } = await callGet('/api/video-to-script/status')
   assert.equal(body.job, null)
 })
+
+test('写剧本方式点一下就存：direct / agent / 取消', async () => {
+  const direct = await callPost('/api/video-to-script/settings', { writeEngine: 'direct' })
+  assert.equal(direct.body.ok, true)
+  assert.equal(direct.body.settings.writeEngine, 'direct')
+  const agent = await callPost('/api/video-to-script/settings', { writeEngine: 'agent' })
+  assert.equal(agent.body.settings.writeEngine, 'agent')
+  const cleared = await callPost('/api/video-to-script/settings', { writeEngine: '' })
+  assert.equal(cleared.body.settings.writeEngine, '')
+})
