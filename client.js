@@ -189,7 +189,6 @@ function VtsPanel() {
   const [creating, setCreating] = React.useState(false)
   const [update, setUpdate] = React.useState(null)
   const [updating, setUpdating] = React.useState(false)
-  const [advanced, setAdvanced] = React.useState(false)
   const polling = React.useRef(null)
 
   const load = React.useCallback(async () => {
@@ -409,7 +408,27 @@ function VtsPanel() {
     ),
 
     h('div', { style: S.section },
-      h('div', { style: S.sectionTitle }, '项目'),
+      h('div', { style: S.sectionTitle },
+        h('span', null, '项目'),
+        h('span', { style: { display: 'flex', alignItems: 'center', gap: 6, fontWeight: 400 } },
+          h('span', { style: { fontSize: 11.5, color: C.dim } }, '写剧本'),
+          ['agent', 'direct'].map((engine) => {
+            const active = draft && draft.writeEngine === engine
+            return h('button', {
+              key: engine,
+              type: 'button',
+              'aria-pressed': active,
+              style: active
+                ? { ...S.button, background: C.brand, borderColor: C.brand, color: C.inverse, fontWeight: 600 }
+                : { ...S.button, color: C.dim },
+              onClick: () => {
+                const next = active ? undefined : engine
+                setDraft((current) => ({ ...(current || {}), writeEngine: next }))
+                flash(next ? `已选：${engine === 'agent' ? 'Agent（质量高）' : '直调（快）'}` : '已取消，默认 Agent')
+              },
+            }, engine === 'agent' ? 'Agent' : '直调')
+          })),
+      ),
       h('div', { style: S.card },
         snapshot && snapshot.projects && snapshot.projects.length
           ? snapshot.projects.map((project) => h(ProjectCard, {
@@ -449,26 +468,7 @@ function VtsPanel() {
               h('label', { style: S.label }, '帧最长边'),
               h('input', { style: S.input, type: 'number', min: '64', value: draft.frameMaxEdge, onChange: setDraftField('frameMaxEdge') })),
           ),
-          h('div', { style: { marginTop: 10 } },
-            h('button', {
-              type: 'button',
-              style: S.link,
-              onClick: () => setAdvanced((value) => !value),
-            }, advanced ? '收起高级 ▴' : '高级设置 ▾'),
-            advanced || draft.writeEngine === 'direct'
-              ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 } },
-                h('span', { style: S.label }, '写剧本方式'),
-                h('button', {
-                  type: 'button',
-                  style: { ...S.button, ...(draft.writeEngine !== 'direct' ? { borderColor: C.brand, color: C.brand } : {}) },
-                  onClick: () => setDraft((c) => ({ ...(c || {}), writeEngine: 'agent' })),
-                }, 'Agent（质量高）'),
-                h('button', {
-                  type: 'button',
-                  style: { ...S.button, ...(draft.writeEngine === 'direct' ? { borderColor: C.brand, color: C.brand } : {}) },
-                  onClick: () => setDraft((c) => ({ ...(c || {}), writeEngine: 'direct' })),
-                }, '直调（快）'))
-              : null))
+          )
         : null,
     ),
 
