@@ -324,7 +324,12 @@ function VtsPanel() {
       h('div', { style: { marginLeft: 'auto' } },
         h(EnvChips, { deps, installing, onInstall: install })),
     ),
-    error ? h('div', { style: { ...S.notice, color: C.error } }, error) : null,
+    error ? h('div', {
+      style: {
+        ...S.notice, color: C.error, position: 'sticky', top: 0, zIndex: 2, background: C.bg,
+        border: `1px solid ${C.error}`, borderRadius: 8, padding: '6px 10px', marginTop: 0, marginBottom: 10,
+      },
+    }, error) : null,
 
     h('div', { style: S.section },
       h('div', { style: S.sectionTitle }, '新建项目'),

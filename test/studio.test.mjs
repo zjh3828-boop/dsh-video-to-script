@@ -147,3 +147,22 @@ test('面板里点「写剧本」：不离开面板，模型返回的 JSON 落�
   assert.match(text, /【看点】/)
   assert.match(text, /【第1集完】/)
 })
+
+test('面板里点「删除」：项目目录和列表项一起消失', async () => {
+  const root = fakeProject()
+  await post('/api/video-to-script/settings', { outputRoot: path.dirname(root) })
+  const before = await routes.get('/api/video-to-script/status').resource(new Request('http://127.0.0.1:1234/api/video-to-script/status'))
+  const beforeData = await before.json()
+  assert.ok(beforeData.projects.some((item) => item.root.toLowerCase() === root.toLowerCase()), '删除前列表里应有这个项目')
+
+  const response = await post('/api/video-to-script/delete', { root })
+  assert.equal(response.status, 200)
+  assert.equal(response.body.ok, true, response.body.message)
+
+  const { existsSync } = await import('node:fs')
+  assert.equal(existsSync(root), false, '项目目录应该被删掉')
+
+  const after = await routes.get('/api/video-to-script/status').resource(new Request('http://127.0.0.1:1234/api/video-to-script/status'))
+  const afterData = await after.json()
+  assert.equal(afterData.projects.some((item) => item.root.toLowerCase() === root.toLowerCase()), false, '删除后列表里不该再有它')
+})

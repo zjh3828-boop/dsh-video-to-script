@@ -6,7 +6,7 @@
  * 原视频/音频/画面/台词的权利归原权利人所有；本插件不提供片源、不下载、不破解。
  * 转写与画面识别由机器完成，误差以原片为准，使用后果由使用者自行承担。
  */
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -1041,7 +1041,20 @@ function buildPanelRoutes(ctx) {
       if (currentJob && !currentJob.finishedAt && path.resolve(currentJob.root) === root) {
         return { ok: false, message: '这个项目正在跑任务，等它结束再删' }
       }
-      rmSync(root, { recursive: true, force: true })
+      try {
+        rmSync(root, { recursive: true, force: true })
+      } catch (error) {
+        // Windows 上文件夹/文件被占用（资源管理器预览、Word 打开产物）时先改名再删，
+        // 改完名就不再出现在列表里；还失败就如实报错，别假装删成功。
+        const parked = `${root}.deleting-${Date.now()}`
+        try {
+          renameSync(root, parked)
+          rmSync(parked, { recursive: true, force: true })
+        } catch (second) {
+          const detail = String((second && second.message) || (error && error.message) || '').split('\n')[0]
+          return { ok: false, message: `删不掉，文件夹正被占用（关掉资源管理器预览/Word 里的产物再试）：${detail}` }
+        }
+      }
       forgetProject(root)
       return { ok: true, root }
     }),
