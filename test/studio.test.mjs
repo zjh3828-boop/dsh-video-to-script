@@ -166,3 +166,34 @@ test('面板里点「删除」：项目目录和列表项一起消失', async ()
   const afterData = await after.json()
   assert.equal(afterData.projects.some((item) => item.root.toLowerCase() === root.toLowerCase()), false, '删除后列表里不该再有它')
 })
+
+test('行动线里的「他/她」会被换成具体人名（不靠模型自己改）', async () => {
+  const { repairActionPronouns } = await import('../lib/studio.mjs')
+  const raw = {
+    scenes: [{
+      characters: [{ name: '周念', note: '18岁' }],
+      beats: [{ type: 'action', text: '她抬头看向门口。' }],
+    }],
+  }
+  const fixed = repairActionPronouns(raw)
+  assert.equal(fixed.scenes[0].beats[0].text, '周念抬头看向门口。')
+})
+
+test('一集写坏了不影响其他集：failed 里记下，written 继续', async () => {
+  const { runWriteScripts } = await import('../lib/studio.mjs')
+  const root = fakeProject()
+  const project = JSON.parse((await import('node:fs')).readFileSync(path.join(root, 'project.json'), 'utf8'))
+  project.root = root
+  project.episodes.push({ no: 2, video: '/tmp/source/第2集.mp4', start: 0, duration: 60 })
+  // 第 2 集没有转写，应当进 failed，第 1 集照常写
+  const outcome = await runWriteScripts(project, [1, 2], {
+    settings: {},
+    llm: ctx.get('llm'),
+    attachments: ctx.get('attachments'),
+    provider: 'fake',
+    model: 'fake-vision',
+  })
+  assert.equal(outcome.written.length, 1)
+  assert.equal(outcome.failed.length, 1)
+  assert.equal(outcome.failed[0].no, 2)
+})

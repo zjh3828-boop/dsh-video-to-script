@@ -933,7 +933,7 @@ async function startPanelJob(body, ctx) {
       job.phase = '写剧本'
       job.done = 0
       const services = await visionServices()
-      const results = await runWriteScripts(project, episodes, {
+      const outcome = await runWriteScripts(project, episodes, {
         settings,
         llm: services.llm,
         attachments: services.attachments,
@@ -944,7 +944,21 @@ async function startPanelJob(body, ctx) {
           job.current = progress.episode
         },
       })
-      job.message = `写完 ${results.length} 集`
+      job.message = `写完 ${outcome.written.length} 集`
+      if (outcome.failed.length) {
+        job.error = `第 ${outcome.failed.map((item) => item.no).join('、')} 集没写成：${outcome.failed[0].message}`
+      }
+      if (!outcome.failed.length) {
+        job.phase = '导出'
+        job.done = 0
+        try {
+          const python = await ensureRenderPython(settings)
+          await runExport(project, { python: python.path })
+          job.message = `写完 ${outcome.written.length} 集，已导出`
+        } catch (error) {
+          job.error = `剧本写完了，导出失败：${String(error && error.message ? error.message : error)}`
+        }
+      }
     } else if (step === 'media') {
       const ffmpeg = await ensureFfmpeg(settings)
       await runMedia(project, episodes, {
@@ -973,7 +987,7 @@ async function startPanelJob(body, ctx) {
       await runExport(project, { python: python.path })
     } else if (step === 'write') {
       const services = await visionServices()
-      const results = await runWriteScripts(project, episodes, {
+      const outcome = await runWriteScripts(project, episodes, {
         settings,
         llm: services.llm,
         attachments: services.attachments,
@@ -984,7 +998,10 @@ async function startPanelJob(body, ctx) {
           job.current = progress.episode
         },
       })
-      job.message = `写完 ${results.length} 集`
+      job.message = `写完 ${outcome.written.length} 集`
+      if (outcome.failed.length) {
+        job.error = `第 ${outcome.failed.map((item) => item.no).join('、')} 集没写成：${outcome.failed[0].message}`
+      }
     } else {
       throw new Error(`不认识的任务：${step}`)
     }
@@ -993,7 +1010,7 @@ async function startPanelJob(body, ctx) {
   task
     .then(() => {
       job.done = job.total
-      job.message = '完成'
+      if (!job.error) job.message = job.message || '完成'
     })
     .catch((error) => {
       job.error = String(error && error.message ? error.message : error)
