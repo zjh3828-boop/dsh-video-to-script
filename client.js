@@ -427,8 +427,8 @@ function VtsPanel() {
         h('span', null, '项目'),
         h('span', { style: { display: 'flex', alignItems: 'center', gap: 6, fontWeight: 400 } },
           h('span', { style: { fontSize: 11.5, color: C.dim } }, '写剧本'),
-          ['agent', 'direct'].map((value) => {
-            const current = engine !== null ? engine : ((snapshot && snapshot.settings && snapshot.settings.writeEngine) || '')
+          ['direct', 'agent'].map((value) => {
+            const current = engine !== null ? engine : ((snapshot && snapshot.settings && snapshot.settings.writeEngine) || 'direct')
             const active = current === value
             return h('button', {
               key: value,
@@ -442,7 +442,7 @@ function VtsPanel() {
             }, value === 'agent' ? 'Agent' : '直调')
           }),
           h('span', { style: { fontSize: 11.5, color: C.dim, marginLeft: 4 } },
-            `当前：${(engine !== null ? engine : ((snapshot && snapshot.settings && snapshot.settings.writeEngine) || '')) === 'direct' ? '直调' : (engine !== null || (snapshot && snapshot.settings && snapshot.settings.writeEngine)) ? 'Agent' : '默认 Agent'}`)),
+            `当前：${(engine !== null ? engine : ((snapshot && snapshot.settings && snapshot.settings.writeEngine) || 'direct')) === 'agent' ? 'Agent' : '直调'}`)),
       ),
       h('div', { style: S.card },
         snapshot && snapshot.projects && snapshot.projects.length

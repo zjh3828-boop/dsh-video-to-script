@@ -901,7 +901,7 @@ async function writeScriptsStep(project, episodes, settings, ctx, job) {
     job.done = progress.index - 1
     job.current = progress.episode
   }
-  const engine = settings.writeEngine === 'direct' ? 'direct' : 'agent'
+  const engine = settings.writeEngine === 'agent' ? 'agent' : 'direct'
   if (engine === 'agent' && services.subagents && services.agents) {
     try {
       const outcome = await runWriteViaAgent(project, episodes, {
