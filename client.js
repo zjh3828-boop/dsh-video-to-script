@@ -61,7 +61,7 @@ const C = {
 }
 
 const S = {
-  page: { padding: '16px 16px 32px', maxWidth: 1240, margin: '0 auto', color: C.text, fontSize: 13.5 },
+  page: { padding: '16px 16px 32px', maxWidth: 880, margin: '0 auto', color: C.text, fontSize: 13.5 },
   layout: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 380px', gap: 24, alignItems: 'start' },
   column: { minWidth: 0 },
   side: { position: 'sticky', top: 16 },
@@ -139,7 +139,7 @@ function EnvChips(props) {
 }
 
 function ProjectCard(props) {
-  const { project, onReveal, onRun, job } = props
+  const { project, onReveal, onRun, onDelete, job } = props
   const ready = project.ready || { episodes: project.episodes, withFrames: 0, withTranscript: 0, withScript: 0 }
   const runningThis = job && job.root === project.root && !job.finishedAt
   return h('div', { style: S.project },
@@ -154,38 +154,19 @@ function ProjectCard(props) {
         h('button', { type: 'button', style: S.button, onClick: () => onReveal(project.root) }, '目录'),
         h('button', { type: 'button', style: S.button, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'media') }, '抽帧'),
         h('button', { type: 'button', style: S.button, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'transcribe') }, '转写'),
+        h('button', { type: 'button', style: S.button, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'write') }, '写剧本'),
         h('button', { type: 'button', style: S.button, disabled: Boolean(runningThis), onClick: () => onRun(project.root, 'export') }, '导出'),
+        h('button', { type: 'button', style: { ...S.button, color: C.error }, disabled: Boolean(runningThis), onClick: () => onDelete(project) }, '删除'),
       ),
     ),
     runningThis && job.total
       ? h('div', null,
-        h('div', { style: { ...S.hint, marginTop: 6 } }, `${job.kind === 'media' ? '抽帧' : job.kind === 'transcribe' ? '转写' : '导出'} ${job.done || 0}/${job.total}`),
+        h('div', { style: { ...S.hint, marginTop: 6 } }, `${({ media: '抽帧', transcribe: '转写', write: '写剧本', export: '导出' })[job.kind] || job.kind} ${job.done || 0}/${job.total}`),
         h('div', { style: S.bar }, h('div', { style: S.barFill(job.total ? job.done / job.total : 0) })))
       : null,
-  )
-}
-
-function baseName(value) {
-  return String(value || '').split(/[\\/]/).filter(Boolean).pop() || ''
-}
-
-function GuideCard(props) {
-  const name = (props && props.name) || '剧名'
-  const only = (props && props.only) || ''
-  const exists = Boolean(props && props.exists)
-  const box = (text, size) => h('div', {
-    style: {
-      fontSize: size || 18, fontWeight: 700, lineHeight: '30px', color: C.text, background: C.layer2,
-      border: `1px solid ${C.line2}`, borderRadius: 8, padding: '12px 14px', wordBreak: 'break-all',
-    },
-  }, text)
-
-  return h('div', { style: { ...S.card, padding: '18px 16px' } },
-    h('div', { style: { fontSize: 19, fontWeight: 700, lineHeight: '28px', marginBottom: 4 } }, '设好保存后，回对话发这一句'),
-    h('div', { style: { fontSize: 12, color: C.dim, marginBottom: 12 } }, '框里是发给对话的话，不是按钮；路径、热词都用左边填好的'),
-    box(`把《${name}》做成剧本${only ? `，只做第${only}集` : ''}`),
-    h('div', { style: { fontSize: 12, color: C.dim, marginTop: 10 } },
-      exists ? '这句话会自己抽帧、转写、写剧本、导出。' : '左边还没建项目：先点「创建项目」，再发这句。'),
+    !runningThis && job && job.root === project.root && job.error
+      ? h('div', { style: { fontSize: 12, color: C.error, marginTop: 6, lineHeight: '18px' } }, job.error)
+      : null,
   )
 }
 
@@ -297,6 +278,20 @@ function VtsPanel() {
     }
   }
 
+  const remove = async (project) => {
+    const ok = typeof window !== 'undefined' && typeof window.confirm === 'function'
+      ? window.confirm(`删除「${project.name}」？\n整个项目文件夹会被删掉（视频源不动）。`)
+      : true
+    if (!ok) return
+    try {
+      await vtsFetch('/delete', { root: project.root })
+      flash(`已删除「${project.name}」`)
+      await load()
+    } catch (err) {
+      setError(String(err && err.message ? err.message : err))
+    }
+  }
+
   const save = async () => {
     if (!draft) return
     setBusy('save')
@@ -317,13 +312,7 @@ function VtsPanel() {
   }
   const setFormField = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }))
 
-  const displayName = (form.name || '').trim() || baseName(form.source)
-  const projectExists = Boolean(snapshot && snapshot.projects && displayName
-    && snapshot.projects.some((project) => project.name === displayName))
-
   return h('div', { style: S.page },
-    h('div', { style: S.layout },
-    h('div', { style: S.column },
     h('div', { style: S.head },
       h(VtsIcon, { size: 28 }),
       h('div', { style: S.title }, '视频转剧本'),
@@ -375,7 +364,7 @@ function VtsPanel() {
       h('div', { style: S.card },
         snapshot && snapshot.projects && snapshot.projects.length
           ? snapshot.projects.map((project) => h(ProjectCard, {
-            key: project.root, project, job, onReveal: reveal, onRun: run,
+            key: project.root, project, job, onReveal: reveal, onRun: run, onDelete: remove,
           }))
           : h('div', { style: { fontSize: 12.5, color: C.dim } }, '还没有项目。'),
       ),
@@ -415,9 +404,6 @@ function VtsPanel() {
     ),
 
     toast ? h('div', { style: { ...S.hint, color: C.success, marginTop: 10 } }, toast) : null,
-    ),
-    h(GuideCard, { name: displayName, only: (form.only || '').trim(), exists: projectExists }),
-    ),
   )
 }
 

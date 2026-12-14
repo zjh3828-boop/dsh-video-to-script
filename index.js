@@ -6,7 +6,7 @@
  * 原视频/音频/画面/台词的权利归原权利人所有；本插件不提供片源、不下载、不破解。
  * 转写与画面识别由机器完成，误差以原片为准，使用后果由使用者自行承担。
  */
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -40,8 +40,9 @@ import { normalizeEpisodeScript, renderEpisodeScript, SCRIPT_INPUT_SCHEMA, valid
 import { exportProject } from './lib/export.mjs'
 import { ensureAsrPython, ensureFfmpeg, ensureRenderPython, readState } from './lib/provision.mjs'
 import { collectProjects, panelSnapshot, revealPath, sanitizeSettingsPatch, startInstall } from './lib/panel.mjs'
-import { rememberProject } from './lib/registry.mjs'
+import { forgetProject, rememberProject } from './lib/registry.mjs'
 import { runExport, runMedia, runTranscribe } from './lib/pipeline.mjs'
+import { runWriteScripts } from './lib/studio.mjs'
 
 const PKG = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -270,7 +271,7 @@ async function doctor(args) {
   lines.push(
     `面板接口：${
       panelRoutes.registered.length
-        ? `已注册 ${panelRoutes.registered.length}/4（${panelRoutes.mode === 'late' ? '延迟补注册' : '启动时注册'}）`
+      ? `已注册 ${panelRoutes.registered.length}/${panelRoutes.total || panelRoutes.registered.length}（${panelRoutes.mode === 'late' ? '延迟补注册' : '启动时注册'}）`
         : `没注册上（${panelRoutes.mode}；webServer 不可用？看 ${routesLogPath()}）`
     }`,
   )
@@ -707,6 +708,7 @@ function sendJson(res, status, payload) {
 
 /** 面板接口的注册状态，doctor 会把它回出来，排查用。 */
 const panelRoutes = {
+  total: 0,
   registered: [],
   attempts: 0,
   lastError: '',
@@ -736,7 +738,8 @@ function logRoutes(message) {
  * 注册结果写进 video-to-script/routes.log，doctor 会显示。
  */
 function registerPanelRoutes(ctx) {
-  const routes = buildPanelRoutes()
+  const routes = buildPanelRoutes(ctx)
+  panelRoutes.total = routes.length
   const disposers = []
   let timer = null
   let attempts = 0
@@ -849,7 +852,23 @@ async function createProjectFromPanel(body) {
   return { ok: true, root: project.root, name: project.name, episodes: project.episodes.length, numbers: project.episodes.map((e) => e.no) }
 }
 
-async function startPanelJob(body) {
+function liveModel(ctx) {
+  const read = (name) => (ctx && typeof ctx.get === 'function' ? ctx.get(name) : undefined)
+  const llm = read('llm')
+  const attachments = read('attachments')
+  const defaultModel = read('agentDefaultModel')
+  const selection = defaultModel && typeof defaultModel.currentSelection === 'function'
+    ? defaultModel.currentSelection()
+    : null
+  return {
+    llm,
+    attachments,
+    provider: selection && selection.provider,
+    model: selection && selection.model,
+  }
+}
+
+async function startPanelJob(body, ctx) {
   if (currentJob && !currentJob.finishedAt) throw new Error('还有任务在跑，等它结束再点')
   const project = loadProject(body.root)
   const step = String(body.step || '')
@@ -896,6 +915,31 @@ async function startPanelJob(body) {
     } else if (step === 'export') {
       const python = await ensureRenderPython(settings)
       await runExport(project, { python: python.path })
+    } else if (step === 'write') {
+      const services = liveModel(ctx)
+      if (!services.llm || !services.attachments) {
+        throw new Error('当前 DSH 版本不支持在插件里调模型，换新版 DSH 再试')
+      }
+      if (!services.provider || !services.model) {
+        throw new Error('没取到当前模型：先在对话里随便发一句，再回来点「写剧本」')
+      }
+      const info = await services.llm.resolveModelInfo(services.provider, services.model)
+      const modalities = (info && info.inputModalities) || []
+      if (!modalities.includes('image')) {
+        throw new Error(`当前模型「${services.model}」不看图，写剧本要选支持图片的模型`)
+      }
+      const results = await runWriteScripts(project, episodes, {
+        settings,
+        llm: services.llm,
+        attachments: services.attachments,
+        provider: services.provider,
+        model: services.model,
+        onProgress: (progress) => {
+          job.done = progress.index - 1
+          job.current = progress.episode
+        },
+      })
+      job.message = `写完 ${results.length} 集`
     } else {
       throw new Error(`不认识的任务：${step}`)
     }
@@ -917,8 +961,8 @@ async function startPanelJob(body) {
   return { ok: true, job: { kind: step, total: job.total } }
 }
 
-/** 四个接口的定义，跟注册分开，方便测试和延后注册。 */
-function buildPanelRoutes() {
+/** 面板接口定义，跟注册分开，方便测试和延后注册。 */
+function buildPanelRoutes(ctx) {
   return [
     {
       kind: 'exact',
@@ -934,7 +978,7 @@ function buildPanelRoutes() {
       },
     },
     postRoute('/api/video-to-script/project', (body) => createProjectFromPanel(body)),
-    postRoute('/api/video-to-script/run', (body) => startPanelJob(body)),
+    postRoute('/api/video-to-script/run', (body) => startPanelJob(body, ctx)),
     postRoute('/api/video-to-script/settings', async (body) => {
       const patch = sanitizeSettingsPatch(body)
       if (!Object.keys(patch).length) return { ok: false, message: '没有可保存的字段' }
@@ -945,6 +989,13 @@ function buildPanelRoutes() {
       const target = String(body.target || '')
       const result = startInstall(target, readSettings(), { force: Boolean(body.force) })
       return { ok: true, ...result }
+    }),
+    postRoute('/api/video-to-script/delete', async (body) => {
+      const root = path.resolve(String(body.root || ''))
+      if (!root || !existsSync(path.join(root, 'project.json'))) return { ok: false, message: '没找到这个项目' }
+      rmSync(root, { recursive: true, force: true })
+      forgetProject(root)
+      return { ok: true, root }
     }),
     postRoute('/api/video-to-script/reveal', async (body) => {
       const result = await revealPath(String(body.path || ''), { create: Boolean(body.create) })

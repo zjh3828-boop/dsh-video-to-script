@@ -64,8 +64,9 @@ async function callPost(route, payload, headers = {}) {
   })
 }
 
-test('六个接口都注册上了', () => {
+test('七个接口都注册上了', () => {
   assert.deepEqual([...routes.keys()].sort(), [
+    '/api/video-to-script/delete',
     '/api/video-to-script/install',
     '/api/video-to-script/project',
     '/api/video-to-script/reveal',
@@ -141,7 +142,7 @@ test('webServer 晚到也能补注册（真实环境里插件常常先加载）'
     },
   }
   await new Promise((resolve) => setTimeout(resolve, 700))
-  assert.equal(late.size, 6, `补注册后应有 6 个接口，实际 ${late.size}`)
+  assert.equal(late.size, 7, `补注册后应有 7 个接口，实际 ${late.size}`)
 })
 
 test('面板能直接建项目：给文件夹和剧名就返回集数', async () => {
