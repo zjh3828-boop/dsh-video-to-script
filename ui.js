@@ -172,6 +172,7 @@ function VtsPanel() {
   const [creating, setCreating] = React.useState(false)
   const [update, setUpdate] = React.useState(null)
   const [updating, setUpdating] = React.useState(false)
+  const [advanced, setAdvanced] = React.useState(false)
   const polling = React.useRef(null)
 
   const load = React.useCallback(async () => {
@@ -417,18 +418,6 @@ function VtsPanel() {
       ),
     draft
       ? h('div', { style: S.card },
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 } },
-            h('span', { style: S.label }, '写剧本方式'),
-            h('button', {
-              type: 'button',
-              style: { ...S.button, ...(draft.writeEngine !== 'direct' ? { borderColor: C.brand, color: C.brand } : {}) },
-              onClick: () => setDraft((c) => ({ ...(c || {}), writeEngine: 'agent' })),
-            }, 'Agent（质量高）'),
-            h('button', {
-              type: 'button',
-              style: { ...S.button, ...(draft.writeEngine === 'direct' ? { borderColor: C.brand, color: C.brand } : {}) },
-              onClick: () => setDraft((c) => ({ ...(c || {}), writeEngine: 'direct' })),
-            }, '直调（快）')),
           h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 } },
             h('div', null,
               h('label', { style: S.label }, '切换阈值'),
@@ -442,7 +431,27 @@ function VtsPanel() {
             h('div', null,
               h('label', { style: S.label }, '帧最长边'),
               h('input', { style: S.input, type: 'number', min: '64', value: draft.frameMaxEdge, onChange: setDraftField('frameMaxEdge') })),
-          ))
+          ),
+          h('div', { style: { marginTop: 10 } },
+            h('button', {
+              type: 'button',
+              style: S.link,
+              onClick: () => setAdvanced((value) => !value),
+            }, advanced ? '收起高级 ▴' : '高级设置 ▾'),
+            advanced || draft.writeEngine === 'direct'
+              ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 } },
+                h('span', { style: S.label }, '写剧本方式'),
+                h('button', {
+                  type: 'button',
+                  style: { ...S.button, ...(draft.writeEngine !== 'direct' ? { borderColor: C.brand, color: C.brand } : {}) },
+                  onClick: () => setDraft((c) => ({ ...(c || {}), writeEngine: 'agent' })),
+                }, 'Agent（质量高）'),
+                h('button', {
+                  type: 'button',
+                  style: { ...S.button, ...(draft.writeEngine === 'direct' ? { borderColor: C.brand, color: C.brand } : {}) },
+                  onClick: () => setDraft((c) => ({ ...(c || {}), writeEngine: 'direct' })),
+                }, '直调（快）'))
+              : null))
         : null,
     ),
 
