@@ -43,6 +43,7 @@ import { collectProjects, panelSnapshot, revealPath, sanitizeSettingsPatch, star
 import { forgetProject, rememberProject } from './lib/registry.mjs'
 import { runExport, runMedia, runTranscribe } from './lib/pipeline.mjs'
 import { runWriteScripts } from './lib/studio.mjs'
+import { runWriteViaAgent } from './lib/agent-writer.mjs'
 import { applyUpdate, checkUpdate } from './lib/update.mjs'
 
 const PKG = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
@@ -858,6 +859,8 @@ function liveModel(ctx) {
   const read = (name) => (ctx && typeof ctx.get === 'function' ? ctx.get(name) : undefined)
   const llm = read('llm')
   const attachments = read('attachments')
+  const subagents = read('subagents')
+  const agents = read('agents')
   const defaultModel = read('agentDefaultModel')
   const selection = defaultModel && typeof defaultModel.currentSelection === 'function'
     ? defaultModel.currentSelection()
@@ -865,9 +868,61 @@ function liveModel(ctx) {
   return {
     llm,
     attachments,
+    subagents,
+    agents,
     provider: selection && selection.provider,
     model: selection && selection.model,
   }
+}
+
+/** 直调模型必须确认当前模型能看图。 */
+async function visionServices(ctx) {
+  const services = liveModel(ctx)
+  if (!services.llm || !services.attachments) {
+    throw new Error('当前 DSH 版本不支持在插件里调模型，换新版 DSH 再试')
+  }
+  if (!services.provider || !services.model) {
+    throw new Error('没取到当前模型：先在对话里随便发一句，再回来点')
+  }
+  const info = await services.llm.resolveModelInfo(services.provider, services.model)
+  const modalities = (info && info.inputModalities) || []
+  if (!modalities.includes('image')) {
+    throw new Error(`当前模型「${services.model}」不看图，写剧本要选支持图片的模型`)
+  }
+  return services
+}
+
+/**
+ * 写剧本：默认走 DSH 的 Agent 框架（subagent），失败或没装就退回一次直调模型。
+ */
+async function writeScriptsStep(project, episodes, settings, ctx, job) {
+  const services = liveModel(ctx)
+  const onProgress = (progress) => {
+    job.done = progress.index - 1
+    job.current = progress.episode
+  }
+  const engine = settings.writeEngine === 'direct' ? 'direct' : 'agent'
+  if (engine === 'agent' && services.subagents && services.agents) {
+    try {
+      const outcome = await runWriteViaAgent(project, episodes, {
+        settings, subagents: services.subagents, agents: services.agents, onProgress,
+      })
+      if (outcome.written.length || !outcome.failed.length) return { ...outcome, engine: 'agent' }
+      job.message = `Agent 模式没写成，改用直调模型重试：${outcome.failed[0].message}`
+    } catch (error) {
+      job.message = `Agent 模式不可用（${String(error && error.message ? error.message : error)}），改用直调模型`
+    }
+  }
+  const vision = await visionServices(ctx)
+  const outcome = await runWriteScripts(project, episodes, {
+    settings,
+    llm: vision.llm,
+    attachments: vision.attachments,
+    provider: vision.provider,
+    model: vision.model,
+    onProgress,
+  })
+  return { ...outcome, engine: 'direct' }
 }
 
 async function startPanelJob(body, ctx) {
@@ -891,21 +946,6 @@ async function startPanelJob(body, ctx) {
   currentJob = job
 
   const task = (async () => {
-    const visionServices = async () => {
-      const services = liveModel(ctx)
-      if (!services.llm || !services.attachments) {
-        throw new Error('当前 DSH 版本不支持在插件里调模型，换新版 DSH 再试')
-      }
-      if (!services.provider || !services.model) {
-        throw new Error('没取到当前模型：先在对话里随便发一句，再回来点')
-      }
-      const info = await services.llm.resolveModelInfo(services.provider, services.model)
-      const modalities = (info && info.inputModalities) || []
-      if (!modalities.includes('image')) {
-        throw new Error(`当前模型「${services.model}」不看图，写剧本要选支持图片的模型`)
-      }
-      return services
-    }
     if (step === 'all') {
       job.phase = '抽帧'
       const ffmpeg = await ensureFfmpeg(settings)
@@ -933,18 +973,7 @@ async function startPanelJob(body, ctx) {
       })
       job.phase = '写剧本'
       job.done = 0
-      const services = await visionServices()
-      const outcome = await runWriteScripts(project, episodes, {
-        settings,
-        llm: services.llm,
-        attachments: services.attachments,
-        provider: services.provider,
-        model: services.model,
-        onProgress: (progress) => {
-          job.done = progress.index - 1
-          job.current = progress.episode
-        },
-      })
+      const outcome = await writeScriptsStep(project, episodes, settings, ctx, job)
       job.message = `写完 ${outcome.written.length} 集`
       if (outcome.failed.length) {
         job.error = `第 ${outcome.failed.map((item) => item.no).join('、')} 集没写成：${outcome.failed[0].message}`
@@ -987,18 +1016,7 @@ async function startPanelJob(body, ctx) {
       const python = await ensureRenderPython(settings)
       await runExport(project, { python: python.path })
     } else if (step === 'write') {
-      const services = await visionServices()
-      const outcome = await runWriteScripts(project, episodes, {
-        settings,
-        llm: services.llm,
-        attachments: services.attachments,
-        provider: services.provider,
-        model: services.model,
-        onProgress: (progress) => {
-          job.done = progress.index - 1
-          job.current = progress.episode
-        },
-      })
+      const outcome = await writeScriptsStep(project, episodes, settings, ctx, job)
       job.message = `写完 ${outcome.written.length} 集`
       if (outcome.failed.length) {
         job.error = `第 ${outcome.failed.map((item) => item.no).join('、')} 集没写成：${outcome.failed[0].message}`

@@ -179,6 +179,37 @@ test('行动线里的「他/她」会被换成具体人名（不靠模型自己�
   assert.equal(fixed.scenes[0].beats[0].text, '周念抬头看向门口。')
 })
 
+test('地名不会被当成说话人', async () => {
+  const { looksLikePlace, castProblems } = await import('../lib/studio.mjs')
+  assert.equal(looksLikePlace('江城'), true)
+  assert.equal(looksLikePlace('周念'), false)
+  const episode = {
+    scenes: [{
+      characters: [{ name: '周念', note: '18岁' }, { name: '江城', note: '45岁' }],
+      beats: [{ type: 'line', speaker: '江城', text: '念念开门。' }],
+    }],
+  }
+  const problems = castProblems(episode, ['周念', '陈瑾', '周念父亲'])
+  assert.equal(problems.length, 1)
+  assert.equal(problems[0].code, 'speaker-place-name')
+})
+
+test('同一句话在整集里只出现一次（含被长句包含的短句）', async () => {
+  const { dedupeLines } = await import('../lib/studio.mjs')
+  const raw = {
+    scenes: [
+      { beats: [{ type: 'line', speaker: '周念父亲', text: '你妈今天在外面受刺激了，你赶紧把门打开' }] },
+      { beats: [{ type: 'line', speaker: '周念父亲', text: '你妈今天在外面受刺激了，你赶紧把门打开' }, { type: 'action', text: '周念低头。' }] },
+      { beats: [{ type: 'line', speaker: '周念父亲', text: '你妈今天在外面受刺激了' }] },
+    ],
+  }
+  const fixed = dedupeLines(raw)
+  assert.equal(fixed.scenes[0].beats.length, 1)
+  assert.equal(fixed.scenes[1].beats.length, 1)
+  assert.equal(fixed.scenes[1].beats[0].type, 'action')
+  assert.equal(fixed.scenes[2].beats.length, 0)
+})
+
 test('一集写坏了不影响其他集：failed 里记下，written 继续', async () => {
   const { runWriteScripts } = await import('../lib/studio.mjs')
   const root = fakeProject()
@@ -196,4 +227,45 @@ test('一集写坏了不影响其他集：failed 里记下，written 继续', as
   assert.equal(outcome.written.length, 1)
   assert.equal(outcome.failed.length, 1)
   assert.equal(outcome.failed[0].no, 2)
+})
+
+test('写剧本默认走 Agent 框架：子 agent 写完后插件认账', async () => {
+  const { writeEpisodeViaAgent, agentPrompt } = await import('../lib/agent-writer.mjs')
+  const root = fakeProject()
+  const project = JSON.parse((await import('node:fs')).readFileSync(path.join(root, 'project.json'), 'utf8'))
+  project.root = root
+  const episode = project.episodes[0]
+
+  const promptText = agentPrompt(project, episode, ['周念', '陈瑾'])
+  assert.match(promptText, /第 1 集/)
+  assert.match(promptText, /周念、陈瑾/)
+  assert.match(promptText, /video_script_write/)
+
+  const { writeFileSync } = await import('node:fs')
+  const childScript = {
+    title: '十点钟的藤条',
+    summary: '高考前一夜，周念在书桌前熬到十点，等着继母十年不变的那根藤条；门开了，陈瑾额角流血，把一张银行卡按进她掌心，说她爸根本不是亲爸，走廊上传来一句念念睡了吗。',
+    hook: '门外父亲一句念念睡了吗。',
+    scenes: [{
+      time: '夜', space: '内', location: '周念房间', start: '00:00', end: '01:30',
+      characters: [{ name: '周念', note: '18岁，白色校服，长发，无伤，手里攥着笔' }],
+      beats: [{ type: 'action', text: '台灯的黄光落在摊开的卷子上，周念握着笔低头写字。' }],
+    }],
+  }
+  const subagents = {
+    getProvider: () => ({ capabilities: {} }),
+    startActivation: async (spec) => {
+      const match = /项目目录：(.+)/.exec(spec.prompt[0].text)
+      const projectRoot = match[1].trim()
+      writeFileSync(path.join(projectRoot, 'episodes', 'EP01', 'script.json'), JSON.stringify(childScript, null, 2))
+      return {
+        result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '第 1 集完成' }] }),
+        dispose: async () => {},
+      }
+    },
+  }
+  const agents = { list: () => [{ id: 'session-1' }] }
+  const done = await writeEpisodeViaAgent({ project, episode, subagents, agents, cast: ['周念', '陈瑾'] })
+  assert.equal(done.no, 1)
+  assert.match(done.message, /第 1 集完成/)
 })

@@ -184,6 +184,7 @@ function VtsPanel() {
         minFrames: data.settings.minFrames,
         maxFrames: data.settings.maxFrames,
         frameMaxEdge: data.settings.frameMaxEdge,
+        writeEngine: data.settings.writeEngine || 'agent',
       })
       setForm((current) => ({
         ...current,
@@ -209,7 +210,8 @@ function VtsPanel() {
   const deps = (snapshot && snapshot.deps) || {}
   const job = snapshot && snapshot.job
   const installing = (snapshot && snapshot.installing) || []
-  const dirty = Boolean(draft && snapshot && NUMBER_KEYS.some((key) => Number(draft[key]) !== Number(snapshot.settings[key])))
+  const dirty = Boolean(draft && snapshot && (NUMBER_KEYS.some((key) => Number(draft[key]) !== Number(snapshot.settings[key]))
+    || (draft.writeEngine || 'agent') !== (snapshot.settings.writeEngine || 'agent')))
 
   const pick = async (key) => {
     try {
@@ -413,8 +415,20 @@ function VtsPanel() {
           }, busy === 'save' ? '保存中…' : dirty ? '保存设置' : '已保存'),
         ),
       ),
-      draft
-        ? h('div', { style: S.card },
+    draft
+      ? h('div', { style: S.card },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 } },
+            h('span', { style: S.label }, '写剧本方式'),
+            h('button', {
+              type: 'button',
+              style: { ...S.button, ...(draft.writeEngine !== 'direct' ? { borderColor: C.brand, color: C.brand } : {}) },
+              onClick: () => setDraft((c) => ({ ...(c || {}), writeEngine: 'agent' })),
+            }, 'Agent（质量高）'),
+            h('button', {
+              type: 'button',
+              style: { ...S.button, ...(draft.writeEngine === 'direct' ? { borderColor: C.brand, color: C.brand } : {}) },
+              onClick: () => setDraft((c) => ({ ...(c || {}), writeEngine: 'direct' })),
+            }, '直调（快）')),
           h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 } },
             h('div', null,
               h('label', { style: S.label }, '切换阈值'),
