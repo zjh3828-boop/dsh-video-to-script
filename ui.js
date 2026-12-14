@@ -172,7 +172,7 @@ function VtsPanel() {
   const [creating, setCreating] = React.useState(false)
   const [update, setUpdate] = React.useState(null)
   const [updating, setUpdating] = React.useState(false)
-  const [engineHint, setEngineHint] = React.useState('')
+  const [engine, setEngine] = React.useState(null)
   const polling = React.useRef(null)
 
   const load = React.useCallback(async () => {
@@ -297,20 +297,16 @@ function VtsPanel() {
     }
   }
 
-  // 写剧本方式：点一下就存，跟下面「保存设置」没关系
-  const pickEngine = async (engine) => {
+  // 写剧本方式：点一下立刻变色并保存（跟下面的「保存设置」无关）
+  const pickEngine = async (next) => {
+    setEngine(next)
     setBusy('engine')
-    setEngineHint('保存中…')
     try {
-      const data = await vtsFetch('/settings', { writeEngine: engine })
+      const data = await vtsFetch('/settings', { writeEngine: next })
       setSnapshot(data)
-      const saved = data && data.settings ? data.settings.writeEngine : engine
-      const text = saved === 'direct' ? '✓ 直调' : saved === 'agent' ? '✓ Agent' : '✓ 默认 Agent'
-      setEngineHint(text)
-      flash(`写剧本方式已保存：${saved === 'direct' ? '直调（快）' : saved === 'agent' ? 'Agent（质量高）' : '默认 Agent'}`)
-      setTimeout(() => setEngineHint(''), 2500)
+      const saved = data && data.settings ? data.settings.writeEngine : next
+      if (saved !== undefined && saved !== null) setEngine(saved)
     } catch (err) {
-      setEngineHint('')
       setError(String(err && err.message ? err.message : err))
     } finally {
       setBusy('')
@@ -414,22 +410,22 @@ function VtsPanel() {
         h('span', null, '项目'),
         h('span', { style: { display: 'flex', alignItems: 'center', gap: 6, fontWeight: 400 } },
           h('span', { style: { fontSize: 11.5, color: C.dim } }, '写剧本'),
-          ['agent', 'direct'].map((engine) => {
-            const active = Boolean(snapshot && snapshot.settings && snapshot.settings.writeEngine === engine)
+          ['agent', 'direct'].map((value) => {
+            const current = engine !== null ? engine : ((snapshot && snapshot.settings && snapshot.settings.writeEngine) || '')
+            const active = current === value
             return h('button', {
-              key: engine,
+              key: value,
               type: 'button',
               'aria-pressed': active,
               style: active
                 ? { ...S.button, background: C.brand, borderColor: C.brand, color: C.inverse, fontWeight: 600 }
                 : busy === 'engine' ? { ...S.button, color: C.dim, opacity: 0.6 } : { ...S.button, color: C.dim },
               disabled: busy === 'engine',
-              onClick: () => pickEngine(active ? '' : engine),
-            }, engine === 'agent' ? (active ? '✓ Agent' : 'Agent') : (active ? '✓ 直调' : '直调'))
+              onClick: () => pickEngine(active ? '' : value),
+            }, value === 'agent' ? 'Agent' : '直调')
           }),
-          engineHint
-            ? h('span', { style: { fontSize: 11.5, color: C.success, marginLeft: 2 } }, engineHint)
-            : null),
+          h('span', { style: { fontSize: 11.5, color: C.dim, marginLeft: 4 } },
+            `当前：${(engine !== null ? engine : ((snapshot && snapshot.settings && snapshot.settings.writeEngine) || '')) === 'direct' ? '直调' : (engine !== null || (snapshot && snapshot.settings && snapshot.settings.writeEngine)) ? 'Agent' : '默认 Agent'}`)),
       ),
       h('div', { style: S.card },
         snapshot && snapshot.projects && snapshot.projects.length
