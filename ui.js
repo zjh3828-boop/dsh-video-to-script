@@ -148,7 +148,14 @@ function ProjectCard(props) {
   )
 }
 
-function GuideCard() {
+function baseName(value) {
+  return String(value || '').split(/[\\/]/).filter(Boolean).pop() || ''
+}
+
+function GuideCard(props) {
+  const name = (props && props.name) || '剧名'
+  const only = (props && props.only) || ''
+  const exists = Boolean(props && props.exists)
   const box = (text, size) => h('div', {
     style: {
       fontSize: size || 18, fontWeight: 700, lineHeight: '30px', color: C.text, background: C.layer2,
@@ -157,13 +164,11 @@ function GuideCard() {
   }, text)
 
   return h('div', { style: { ...S.card, padding: '18px 16px' } },
-    h('div', { style: { fontSize: 12.5, color: C.dim, marginBottom: 6 } }, '下面框里是「发给对话里 AI 的话」，不是按钮'),
     h('div', { style: { fontSize: 19, fontWeight: 700, lineHeight: '28px', marginBottom: 4 } }, '设好保存后，回对话发这一句'),
-    h('div', { style: { fontSize: 12, color: C.dim, marginBottom: 12 } }, '一次说完，它会自己建项目、抽帧、转写、写剧本、导出'),
-    box('把 D:\\剧\\第1-70集 做成剧本，剧名《高考前夜》，抽帧、转写、写剧本、导出一次做完'),
-    h('div', { style: { fontSize: 12, color: C.dim, margin: '14px 0 8px' } }, '项目已经在面板建过，换成这句：'),
-    box('《高考前夜》继续做完：抽帧、转写、写剧本、导出', 15),
-    h('div', { style: { fontSize: 12, color: C.dim, marginTop: 12 } }, '忘了剧名：先说「看下有哪些项目」。'),
+    h('div', { style: { fontSize: 12, color: C.dim, marginBottom: 12 } }, '框里是发给对话的话，不是按钮；路径、热词都用左边填好的'),
+    box(`把《${name}》做成剧本${only ? `，只做第${only}集` : ''}`),
+    h('div', { style: { fontSize: 12, color: C.dim, marginTop: 10 } },
+      exists ? '这句话会自己抽帧、转写、写剧本、导出。' : '左边还没建项目：先点「创建项目」，再发这句。'),
   )
 }
 
@@ -295,6 +300,10 @@ function VtsPanel() {
   }
   const setFormField = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }))
 
+  const displayName = (form.name || '').trim() || baseName(form.source)
+  const projectExists = Boolean(snapshot && snapshot.projects && displayName
+    && snapshot.projects.some((project) => project.name === displayName))
+
   return h('div', { style: S.page },
     h('div', { style: S.layout },
     h('div', { style: S.column },
@@ -390,7 +399,7 @@ function VtsPanel() {
 
     toast ? h('div', { style: { ...S.hint, color: C.success, marginTop: 10 } }, toast) : null,
     ),
-    h(GuideCard),
+    h(GuideCard, { name: displayName, only: (form.only || '').trim(), exists: projectExists }),
     ),
   )
 }
