@@ -1,12 +1,11 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""把 book-spec.json 渲染成剧本合集.docx + 剧集索引.xlsx；把 notes-spec.json 渲染成还原说明.docx。
+"""把 book-spec.json 渲染成剧本合集.docx（唯一交付物）。
 
 用法：
-  python render.py --spec work/book-spec.json --docx 剧本合集.docx --xlsx 剧集索引.xlsx
-  python render.py --notes work/notes-spec.json --out-notes 还原说明.docx
+  python render.py --spec work/book-spec.json --docx 剧本合集.docx
 
-依赖：python-docx、openpyxl。
+依赖：python-docx。
 """
 
 import argparse
@@ -17,14 +16,10 @@ import sys
 from datetime import date
 
 from docx import Document
-from docx.enum.section import WD_SECTION
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
-from openpyxl import Workbook
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.utils import get_column_letter
 
 EAST_ASIA = "宋体"
 EAST_ASIA_HEAD = "黑体"
@@ -226,92 +221,17 @@ def build_docx(spec, out_path):
                 continue
             add_paragraph(doc, docx_body_line(text), size=10.5, space_after=2, line=1.35)
 
-    os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
-    doc.save(out_path)
-    return out_path
-
-
-HEADER_FILL = PatternFill("solid", fgColor="DDEBF7")
-THIN = Side(style="thin", color="B4B4B4")
-BORDER = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
-
-
-def style_sheet(worksheet, headers, rows, widths):
-    worksheet.append(headers)
-    for index, _ in enumerate(headers, start=1):
-        cell = worksheet.cell(row=1, column=index)
-        cell.font = Font(bold=True, name=EAST_ASIA_HEAD, size=10)
-        cell.fill = HEADER_FILL
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        cell.border = BORDER
-    for row in rows:
-        worksheet.append(row)
-    for row in worksheet.iter_rows(min_row=2, max_row=worksheet.max_row, max_col=len(headers)):
-        for cell in row:
-            cell.font = Font(name=EAST_ASIA, size=10)
-            cell.alignment = Alignment(vertical="top", wrap_text=True)
-            cell.border = BORDER
-    for index, width in enumerate(widths, start=1):
-        worksheet.column_dimensions[get_column_letter(index)].width = width
-
-
-def build_xlsx(spec, out_path):
-    book = Workbook()
-    sheet = book.active
-    sheet.title = "分集索引"
-    headers = ["集数", "集名", "场次数", "场景地点", "出场人物", "本集梗概", "结尾钩子", "台词字数"]
-    rows = []
-    for episode in spec.get("episodes", []):
-        rows.append([
-            episode.get("no", 0),
-            episode.get("title", ""),
-            episode.get("scenes", 0),
-            "、".join(episode.get("places") or []),
-            "、".join(episode.get("people") or []),
-            episode.get("summary", ""),
-            episode.get("hook", ""),
-            episode.get("lineChars", 0),
-        ])
-    style_sheet(sheet, headers, rows, [6, 16, 8, 26, 28, 70, 40, 10])
-
-    lines = book.create_sheet("台词全文")
-    line_headers = ["集数", "起", "止", "台词"]
-    line_rows = []
-    for row in spec.get("lines", []):
-        line_rows.append([
-            row.get("ep", 0),
-            row.get("start", ""),
-            row.get("end", ""),
-            row.get("text", ""),
-        ])
-    style_sheet(lines, line_headers, line_rows, [6, 8, 8, 90])
-
-    os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
-    book.save(out_path)
-    return out_path
-
-
-def build_notes_docx(spec, out_path):
-    doc = Document()
-    section = doc.sections[0]
-    section.page_height = Cm(29.7)
-    section.page_width = Cm(21.0)
-    section.left_margin = Cm(2.6)
-    section.right_margin = Cm(2.6)
-    section.top_margin = Cm(2.4)
-    section.bottom_margin = Cm(2.4)
-    set_style_font(doc, "Normal", 10.5)
-
-    add_paragraph(doc, spec.get("title") or "还原说明", size=18, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=6)
-    add_paragraph(doc, "生成时间：%s" % (spec.get("generatedAt") or ""), size=10.5, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=14)
-
-    for block in spec.get("sections", []):
-        add_section_title(doc, block.get("heading", ""), size=13, space_before=12, space_after=6)
-        for item in block.get("items", []):
-            add_paragraph(doc, "· %s" % item, size=10.5, space_after=3, line=1.4)
-        table = block.get("table")
-        if table and len(table) > 1:
-            add_table(doc, table[0], table[1:], widths=None)
+    # 风险提示（原还原说明里的免责声明，现在放在合集最后一页）
+    page_break(doc)
+    add_section_title(doc, "风险提示", size=15, space_before=6, space_after=10)
+    for line in [
+        "本工具仅作为技术辅助工具提供。",
+        "工具输出的字幕、文案、脚本内容的版权、合规性、真实性由使用者自行负责。",
+        "使用本工具处理视频前，请确保你拥有对应视频的合法使用、转录权限，不得用于侵权、违法内容。",
+        "本工具不保证识别准确率、结果无差错，因使用本工具产生的一切后果由使用者自行承担。",
+        "详细条款见随附 LICENSE 的「补充风险说明」：本说明作为 MIT License 的补充，不替代、修改 MIT License 本身的条款。",
+    ]:
+        add_paragraph(doc, line, size=10.5, space_after=4, line=1.4)
 
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
     doc.save(out_path)
@@ -319,34 +239,19 @@ def build_notes_docx(spec, out_path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="渲染剧本合集、剧集索引与还原说明")
+    parser = argparse.ArgumentParser(description="渲染剧本合集.docx")
     parser.add_argument("--spec", help="book-spec.json")
     parser.add_argument("--docx", help="剧本合集.docx 输出")
-    parser.add_argument("--xlsx", help="剧集索引.xlsx 输出")
-    parser.add_argument("--notes", help="notes-spec.json")
-    parser.add_argument("--out-notes", help="还原说明.docx 输出")
     args = parser.parse_args()
 
-    done = {}
-    if args.spec and args.docx and args.xlsx:
-        if not os.path.isfile(args.spec):
-            raise SystemExit("找不到 spec：%s" % args.spec)
-        with open(args.spec, "r", encoding="utf-8") as handle:
-            spec = json.load(handle)
-        build_docx(spec, args.docx)
-        build_xlsx(spec, args.xlsx)
-        done["docx"] = args.docx
-        done["xlsx"] = args.xlsx
-        done["episodes"] = len(spec.get("episodes", []))
-    if args.notes and args.out_notes:
-        if not os.path.isfile(args.notes):
-            raise SystemExit("找不到 notes spec：%s" % args.notes)
-        with open(args.notes, "r", encoding="utf-8") as handle:
-            notes = json.load(handle)
-        build_notes_docx(notes, args.out_notes)
-        done["notes"] = args.out_notes
-    if not done:
-        raise SystemExit("没有可做的事：给 --spec/--docx/--xlsx 或 --notes/--out-notes")
+    if not (args.spec and args.docx):
+        raise SystemExit("用法：python render.py --spec work/book-spec.json --docx 剧本合集.docx")
+    if not os.path.isfile(args.spec):
+        raise SystemExit("找不到 spec：%s" % args.spec)
+    with open(args.spec, "r", encoding="utf-8") as handle:
+        spec = json.load(handle)
+    build_docx(spec, args.docx)
+    done = {"docx": args.docx, "episodes": len(spec.get("episodes", []))}
 
     print(json.dumps({"ok": True, **done}, ensure_ascii=False))
 

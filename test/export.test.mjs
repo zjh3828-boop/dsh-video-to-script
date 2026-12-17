@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { readSettings, resolvePython, run } from '../lib/env.mjs'
-import { buildBookSpec, buildCastStats, buildMergedTranscript, exportProject } from '../lib/export.mjs'
+import { buildBookSpec, buildCastStats, exportProject } from '../lib/export.mjs'
 import { deliverableNames, loadProject } from '../lib/project.mjs'
 import { makeFakeProject } from './helpers.mjs'
 
@@ -41,24 +41,15 @@ test('主要人物按出场集数统计首次/末次', () => {
   assert.equal(cast[0].episodes, 2, '出场最多的排最前')
 })
 
-test('合并台词稿带说明头和每集分节', () => {
-  const project = tempProject({ episodes: 2 })
-  const text = buildMergedTranscript(project)
-  assert.ok(text.startsWith('《演示剧》\u3000全 2 集台词文字稿'))
-  assert.ok(text.includes('（FunASR 语音转写'))
-  assert.ok(text.includes('生成时间：'))
-  assert.ok(text.includes('\n第1集\n------------------------------\n[00:02-00:09] 我被继母折磨了整整十年。'))
-})
-
-test('交付物命名跟成品一致，且不再出 md', async () => {
+test('交付物只有一个剧本合集 docx，不再有 txt / xlsx / 还原说明 / md', async () => {
   const project = tempProject({ episodes: 2 })
   const names = deliverableNames(project)
-  assert.equal(names.transcriptsDir, '演示剧_分集文字稿')
-  assert.equal(names.scriptsDir, '演示剧_分集剧本')
-  assert.equal(names.lines, '演示剧_2集台词文字稿.txt')
   assert.equal(names.book, '演示剧_2集剧本合集.docx')
-  assert.equal(names.index, '演示剧_剧集索引.xlsx')
-  assert.equal(names.notes, '演示剧_还原说明.docx')
+  assert.equal(names.lines, undefined)
+  assert.equal(names.index, undefined)
+  assert.equal(names.notes, undefined)
+  assert.equal(names.transcriptsDir, undefined)
+  assert.equal(names.scriptsDir, undefined)
 
   const python = resolvePython(readSettings())
   if (!python.path) {
@@ -66,11 +57,18 @@ test('交付物命名跟成品一致，且不再出 md', async () => {
     return
   }
   const result = await exportProject({ project, python: python.path })
-  for (const name of [names.lines, names.book, names.index, names.notes]) {
-    assert.ok(existsSync(path.join(project.root, name)), `${name} 没生成`)
+  assert.deepEqual(result.written, [path.join(project.root, names.book)])
+  assert.ok(existsSync(path.join(project.root, names.book)), '合集 docx 没生成')
+  for (const extra of [
+    '演示剧_2集台词文字稿.txt',
+    '演示剧_剧集索引.xlsx',
+    '演示剧_还原说明.docx',
+    '演示剧_分集文字稿',
+    '演示剧_分集剧本',
+    '剧本合集.md',
+  ]) {
+    assert.equal(existsSync(path.join(project.root, extra)), false, `${extra} 不该再产出`)
   }
-  assert.equal(existsSync(path.join(project.root, '剧本合集.md')), false, '不该再产出 md')
-  assert.ok(result.written.length === 4)
 })
 
 test('docx 结构与成品一致：封面、简介、人物表、目录、正文', async () => {
@@ -114,47 +112,7 @@ test('docx 结构与成品一致：封面、简介、人物表、目录、正文
   assert.equal(data.hasSceneHead, true)
 })
 
-test('索引表两张表、列头跟成品一致', async () => {
-  const project = tempProject({ episodes: 2 })
-  const names = deliverableNames(project)
-  const python = resolvePython(readSettings())
-  if (!python.path) {
-    test.skip('本机没有可用的 python')
-    return
-  }
-  await exportProject({ project, python: python.path })
-  const check = [
-    'import json, sys',
-    'from openpyxl import load_workbook',
-    'wb = load_workbook(sys.argv[1])',
-    'first = wb["分集索引"]',
-    'second = wb["台词全文"]',
-    'print(json.dumps({',
-    '  "sheets": wb.sheetnames,',
-    '  "header": [c.value for c in first[1]],',
-    '  "row1": [c.value for c in first[2]],',
-    '  "lineHeader": [c.value for c in second[1]],',
-    '  "lineCount": second.max_row - 1,',
-    '}, ensure_ascii=False))',
-  ].join('\n')
-  const { stdout } = await run(python.path, ['-c', check, path.join(project.root, names.index)])
-  const data = JSON.parse(stdout.trim().split(/\r?\n/).pop())
-  assert.deepEqual(data.sheets, ['分集索引', '台词全文'])
-  assert.deepEqual(data.header, ['集数', '集名', '场次数', '场景地点', '出场人物', '本集梗概', '结尾钩子', '台词字数'])
-  assert.deepEqual(data.row1.slice(0, 3), [1, '半夜的账单', 2])
-  assert.deepEqual(data.lineHeader, ['集数', '起', '止', '台词'])
-  assert.equal(data.lineCount, 6)
-})
-
-test('没有剧本时导出要报错', async () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vts-empty-'))
-  makeFakeProject(root, { episodes: 0 })
-  const project = loadProject(root)
-  const python = resolvePython(readSettings())
-  await assert.rejects(() => exportProject({ project, python: python.path || 'python' }), /还没有任何一集/)
-})
-
-test('还原说明里带免责声明', async () => {
+test('合集最后一页带风险提示（原还原说明里的免责声明）', async () => {
   const project = tempProject({ episodes: 1 })
   const names = deliverableNames(project)
   const python = resolvePython(readSettings())
@@ -170,34 +128,26 @@ test('还原说明里带免责声明', async () => {
     'paras = [p.text for p in doc.paragraphs if p.text.strip()]',
     'joined = "\\n".join(paras)',
     'print(json.dumps({',
-    '  "hasSection": any("风险提示" in p for p in paras),',
+    '  "hasSection": any(p == "风险提示" for p in paras),',
     '  "hasRightsRisk": "版权、合规性、真实性由使用者自行负责" in joined,',
     '  "hasPermission": "合法使用、转录权限" in joined,',
     '  "selfRisk": "由使用者自行承担" in joined,',
     '  "mitSupplement": "MIT License 的补充" in joined,',
-    '  "hasSelfCheck": any("自查结果" in p for p in paras),',
     '}, ensure_ascii=False))',
   ].join('\n')
-  const { stdout } = await run(python.path, ['-c', check, path.join(project.root, names.notes)])
+  const { stdout } = await run(python.path, ['-c', check, path.join(project.root, names.book)])
   const data = JSON.parse(stdout.trim().split(/\r?\n/).pop())
   assert.equal(data.hasSection, true)
   assert.equal(data.hasRightsRisk, true)
   assert.equal(data.hasPermission, true)
   assert.equal(data.selfRisk, true)
   assert.equal(data.mitSupplement, true)
-  assert.equal(data.hasSelfCheck, true)
 })
 
-test('台词文字稿落盘后能读回', async () => {
-  const project = tempProject({ episodes: 1 })
-  const names = deliverableNames(project)
+test('没有剧本时导出要报错', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'vts-empty-'))
+  makeFakeProject(root, { episodes: 0 })
+  const project = loadProject(root)
   const python = resolvePython(readSettings())
-  if (!python.path) {
-    test.skip('本机没有可用的 python')
-    return
-  }
-  await exportProject({ project, python: python.path })
-  const text = readFileSync(path.join(project.root, names.lines), 'utf8')
-  assert.ok(text.includes('第1集'))
-  assert.ok(text.includes('[00:02-00:09]'))
+  await assert.rejects(() => exportProject({ project, python: python.path || 'python' }), /还没有任何一集/)
 })

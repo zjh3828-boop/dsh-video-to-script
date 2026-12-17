@@ -1,6 +1,6 @@
 {
   "name": "dsh-video-to-script",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "private": false,
   "type": "module",
   "engines": {
@@ -23,7 +23,6 @@
     "python",
     "skills",
     "locale/*.json",
-    "docs",
     "icon.svg",
     "cordis.patch.yml",
     "README.md",

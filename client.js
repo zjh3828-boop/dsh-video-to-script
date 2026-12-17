@@ -62,9 +62,6 @@ const C = {
 
 const S = {
   page: { padding: '16px 16px 32px', maxWidth: 880, margin: '0 auto', color: C.text, fontSize: 13.5 },
-  layout: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 380px', gap: 24, alignItems: 'start' },
-  column: { minWidth: 0 },
-  side: { position: 'sticky', top: 16 },
   head: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 },
   title: { fontSize: 16, fontWeight: 600 },
   section: { marginTop: 18 },

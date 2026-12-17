@@ -2,20 +2,20 @@
 
 > **使用前请先读 [DISCLAIMER.md](DISCLAIMER.md)**：本工具仅作技术辅助，输出的版权、合规性、真实性由使用者负责；处理前请确认你拥有素材的合法使用与转录权限，不得用于侵权、违法内容。
 
-把一部短剧视频还原成能看的剧本：台词逐句带时间码，场次头带起止时间，人物带外形标注，最后出 docx 合集和 xlsx 索引。
+把一部短剧视频还原成能看的剧本：台词逐句带时间码，场次头带起止时间，人物带外形标注，最后只出一个《剧名》剧本合集.docx。
 
 ## 它做什么
 
-一条流水线，七个工具，装进 DeepSeek Harness 后在对话里直接跑：
+一条流水线，八个工具，装进 DeepSeek Harness 后在对话里直接跑（面板里也能一键全流程）：
 
 | 工具 | 作用 |
 | --- | --- |
-| `video_script_doctor` | 检查 ffmpeg、ffprobe、python（docx/xlsx）、FunASR 四项环境，可一键装 FunASR（约 3-5GB） |
+| `video_script_doctor` | 检查 ffmpeg、ffprobe、python（docx）、FunASR 四项环境，可一键装 FunASR（约 3-5GB） |
 | `video_script_init` | 用视频文件夹或单个视频建项目，规划集数与每集起止 |
 | `video_script_media` | 抽 16k 单声道 wav；按 `select='gt(scene,0.22)'` 场景切换抽关键帧，文件名即时间码 |
-| `video_script_transcribe` | FunASR 逐句转写，带句级时间戳，写 `transcript.json` 与分集文字稿 |
-| `video_script_write` | 校验一集剧本 JSON（场次号、时间码、人物标注、代词、说话人），通过后写分集剧本 |
-| `video_script_export` | 出 `<剧名>_<N>集台词文字稿.txt`、`<剧名>_<N>集剧本合集.docx`、`<剧名>_剧集索引.xlsx`、`<剧名>_还原说明.docx`（不出 md） |
+| `video_script_transcribe` | FunASR 逐句转写，带句级时间戳，写 `episodes/EPxx/transcript.json` |
+| `video_script_write` | 校验一集剧本 JSON（场次号、时间码、人物标注、代词、说话人），通过后写 `script.json` |
+| `video_script_export` | 只出唯一交付物 `<剧名>_<N>集剧本合集.docx`（不出 md / txt / xlsx） |
 | `video_script_status` | 每集抽帧/转写/剧本进度一览 |
 
 画面识别不另接模型：抽出来的关键帧交给当前模型的读图能力，逐帧记人物、场景、动作、景别、闪回、手机屏幕，再按时间码把台词落进对应场次、推断说话人。所以「看得懂画面」这一步是模型干的，「跑得动媒体」这一步是插件干的。
@@ -24,20 +24,16 @@
 
 ```
 桌面\视频转剧本\<剧名>\
-├─ <剧名>_分集文字稿\第1集.txt     纯台词 + [分:秒-分:秒]（保留转写原样）
-├─ <剧名>_分集剧本\第1集.txt       单集剧本正文（含【看点】）
-├─ <剧名>_85集台词文字稿.txt       全部集合并，带说明头和每集分节
-├─ <剧名>_85集剧本合集.docx        封面、剧情简介、主要人物、分集目录、正文
-├─ <剧名>_剧集索引.xlsx            分集索引（8 列）+ 台词全文表
-├─ <剧名>_还原说明.docx            原料、处理流程、交付清单、误差提示
-└─ episodes\EP01\                  音轨、关键帧、转写、剧本 JSON
+├─ <剧名>_85集剧本合集.docx        唯一交付物：封面、剧情简介、主要人物、分集目录、正文、风险提示
+├─ episodes\EP01\                  内部数据：音轨、关键帧、transcript.json、script.json
+└─ work\                           内部数据：book-spec.json（渲染用）
 ```
 
 ## 兼容性
 
 | 插件版本 | DSH 版本（DeepSeek Harness 桌面运行时） | 说明 |
 | --- | --- | --- |
-| **1.12.0**（当前） | **0.3.0-rc.3** | 在 DSH 0.3.0-rc.3 上验证：面板接口 9/9 注册、工具与 skill 正常加载 |
+| **1.13.0**（当前） | **0.3.0-rc.3** | 在 DSH 0.3.0-rc.3 上验证：面板接口 9/9 注册、工具与 skill 正常加载 |
 | 1.0.0 – 1.11.6 | 0.2.2-rc.5 | 同上；1.12.0 起同时兼容 0.3.x（`engines.dsh` 仍为 `>=0.2.2-rc.5`） |
 
 `package.json` 里用 `engines.dsh: ">=0.2.2-rc.5"` 声明了最低 DSH 版本；版本不够时插件管理器会拦住安装。
@@ -69,7 +65,7 @@ git clone <页面上给你的仓库地址>
 | 依赖 | 什么时候装 | 装到哪 |
 | --- | --- | --- |
 | ffmpeg / ffprobe | 第一次抽音轨或抽帧时（约 200MB 静态包） | `bin\` |
-| python-docx / openpyxl | 第一次导出 docx/xlsx 时（约 10MB） | `venv-render\` |
+| python-docx | 第一次导出 docx 时（约 10MB） | `venv-render\` |
 | FunASR + PyTorch (CPU) | 第一次语音转写时（约 3-5GB，十分钟上下） | `venv\` |
 
 也可以在「设置 > 视频转剧本」里点「立即安装」，或跑 `video_script_doctor` 看状态。不想自动下载就在设置里关 `autoInstall` / `autoInstallAsr`，自己把 ffmpeg 放进 PATH、把路径写进 `settings.ffmpegPath`。
@@ -129,7 +125,7 @@ FunASR 这套是 Paraformer-Large 中文模型 + FSMN-VAD 断句 + CT-Punc 标�
 3. `video_script_media` —— 抽音轨和关键帧。
 4. `video_script_transcribe` —— 逐句转写（人名给 `hotwords`）。
 5. 逐帧读图，写这一集的 `scenes`，交给 `video_script_write`。
-6. 全部集写完，`video_script_export` 出交付物。
+6. 全部集写完，`video_script_export` 出唯一交付物（剧本合集.docx）。
 
 ## 配置
 
@@ -140,7 +136,7 @@ FunASR 这套是 Paraformer-Large 中文模型 + FSMN-VAD 断句 + CT-Punc 标�
 | `outputRoot` | 桌面\视频转剧本 | 交付根目录 |
 | `ffmpegPath` / `ffprobePath` | 自动探测 | 绝对路径 |
 | `asrPythonPath` | 自动探测 venv | 装好 funasr 的解释器 |
-| `pythonPath` | DSH 自带 python | 生成 docx/xlsx |
+| `pythonPath` | DSH 自带 python | 生成 docx |
 | `hotwords` | 空 | 人名、地名、专有名词 |
 | `sceneThreshold` | 0.22 | 越大切点越少 |
 | `minFrames` / `maxFrames` | 8 / 18 | 每集抽帧上下限（原提示词规范）；100 秒竖屏短剧切点密，面板可一键切「密集模式 12 / 36」 |
@@ -169,25 +165,25 @@ lib/provision.mjs     依赖自举：自动下 ffmpeg、建 venv、装 python-do
 lib/panel.mjs         面板数据层：依赖状态、项目列表、安装与打开目录
 lib/media.mjs         ffprobe、抽音轨、场景切换抽帧
 lib/project.mjs       项目与集数规划
-lib/asr.mjs           FunASR 调用、分集文字稿
+lib/asr.mjs           FunASR 调用、转写 JSON
 lib/script.mjs        剧本校验与渲染
-lib/export.mjs        合集与索引
+lib/export.mjs        剧本合集 docx（唯一交付物）
 python/asr_funasr.py  FunASR 转写脚本
-python/render.py      docx / xlsx 渲染
+python/render.py      docx 渲染
 skills/video-to-script/SKILL.md  给 agent 的工作流说明
 test/                 单测、接口冒烟、客户端渲染冒烟
 ```
 
-跑测试：`node --test "test/*.test.mjs"`（需要 Python 3.10+ 与 python-docx/openpyxl 才能跑导出用例；装了 ffmpeg 时媒体用例会跑真抽帧，没装就自动跳过）
+跑测试：`node --test "test/*.test.mjs"`（需要 Python 3.10+ 与 python-docx 才能跑导出用例；装了 ffmpeg 时媒体用例会跑真抽帧，没装就自动跳过）
 
 改了 `ui.js` 要重新打包：`node build-client.mjs`，然后再重启 DSH。
 
 ## 验证过什么
 
-- **81 个用例全过**：剧本格式与校验 14、导出与合集结构 8、媒体 5（真 ffmpeg 抽帧）、选集与集数 9、交付自查 6、工程与时间码 7、依赖自举 5、面板数据 8、接口冒烟 6、客户端渲染 3…
-- **85 集规模实测**：85 集假项目导出耗时 2 秒，四个交付物齐全；120 集编号 `EP120`、文件名 `<剧名>_120集…` 正常。
-- 产物格式按真实交付的文件对齐过：分集文字稿（`第N集　台词文字稿` + `[分:秒-分:秒]`）、分集剧本（`【看点】` + `△ 空格动作` + 闪回插叙）、合并台词稿（说明头 + 每集分节）、合集 docx（封面 4 行 + 简介 + 主要人物 4 列表 + 目录 + 正文）、索引 xlsx（`分集索引`/`台词全文` 两张表）。
-- **交付前自查**：集数齐全、集名重复、人物名近形重名、每句台词在当集转写里找出处（相似度阈值 0.62），结果进 `work/audit.json` 和还原说明。
+- **81 个用例全过**：剧本格式与校验、导出与合集结构、媒体（真 ffmpeg 抽帧）、选集与集数、工程与时间码、依赖自举、面板数据、接口冒烟、客户端渲染。
+- **85 集规模实测**：85 集假项目导出耗时 2 秒，唯一交付物（剧本合集 docx）齐全；120 集编号 `EP120`、文件名 `<剧名>_120集…` 正常。
+- 产物格式：合集 docx（封面 4 行 + 简介 + 主要人物 4 列表 + 目录 + 正文 + 风险提示）。
+- 每集写入时做格式校验（场次号、时间码、人物标注、代词、说话人），导出后回读 docx 确认能打开。
 - 真实 FunASR 1.4.29 + torch 2.15 CPU：用中文 TTS 音频跑通逐句转写，拿到句级时间戳。
 - 干净环境模拟：空 `DSH_HOME` 下自动下 ffmpeg（119MB）并校验通过；无 python-docx 时 18 秒建好 `venv-render` 装齐依赖。
 - 面板接口用假 webServer 走了一遍：status / settings / install / reveal 都通，跨站 origin 被挡，打开目录限制在交付目录与插件数据目录内。
@@ -199,4 +195,4 @@ test/                 单测、接口冒烟、客户端渲染冒烟
 使用本工具处理视频前，请确保你拥有对应视频的合法使用、转录权限，不得用于侵权、违法内容。
 本工具不保证识别准确率、结果无差错，因使用本工具产生的一切后果由使用者自行承担。
 
-授权与补充条款见 [LICENSE](LICENSE)（MIT License + 补充风险说明），完整声明见 [DISCLAIMER.md](DISCLAIMER.md)。以上提示会随每次导出写进 `<剧名>_还原说明.docx`。
+授权与补充条款见 [LICENSE](LICENSE)（MIT License + 补充风险说明），完整声明见 [DISCLAIMER.md](DISCLAIMER.md)。以上提示会随每次导出写进 `<剧名>_<N>集剧本合集.docx` 的最后一页。

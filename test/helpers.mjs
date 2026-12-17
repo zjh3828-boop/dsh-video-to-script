@@ -1,8 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { projectDirs, saveProject } from '../lib/project.mjs'
-import { normalizeEpisodeScript, renderEpisodeScript } from '../lib/script.mjs'
-import { renderTranscriptTxt } from '../lib/asr.mjs'
+import { normalizeEpisodeScript } from '../lib/script.mjs'
 
 /** 一集标准样例：两场，动作和台词交替，带一段闪回插叙。 */
 export function sampleEpisode(no = 1, title = '半夜的账单') {
@@ -43,7 +42,7 @@ export function sampleEpisode(no = 1, title = '半夜的账单') {
   }
 }
 
-/** 在临时目录里造一个有 N 集的假项目，含 project.json、script.json、分集文字稿。 */
+/** 在临时目录里造一个有 N 集的假项目，含 project.json、transcript.json、script.json。 */
 export function makeFakeProject(root, { episodes = 2, name = '演示剧' } = {}) {
   const project = {
     version: 1,
@@ -57,8 +56,6 @@ export function makeFakeProject(root, { episodes = 2, name = '演示剧' } = {})
   }
   const dirs = projectDirs(project)
   mkdirSync(dirs.episodes, { recursive: true })
-  mkdirSync(dirs.transcripts, { recursive: true })
-  mkdirSync(dirs.scripts, { recursive: true })
 
   for (let index = 0; index < episodes; index += 1) {
     const no = index + 1
@@ -73,8 +70,6 @@ export function makeFakeProject(root, { episodes = 2, name = '演示剧' } = {})
     writeFileSync(path.join(dir, 'transcript.json'), `${JSON.stringify({ sentences })}\n`, 'utf8')
     mkdirSync(path.join(dir, 'frames'), { recursive: true })
     writeFileSync(path.join(dir, 'frames', 'index.json'), `${JSON.stringify({ frames: [] })}\n`, 'utf8')
-    writeFileSync(path.join(dirs.transcripts, `第${no}集.txt`), renderTranscriptTxt(no, sentences), 'utf8')
-    writeFileSync(path.join(dirs.scripts, `第${no}集.txt`), renderEpisodeScript(script, no), 'utf8')
     project.episodes.push({
       no,
       title: script.title,

@@ -72,8 +72,6 @@ function fakeProject() {
   const root = mkdtempSync(path.join(tmpdir(), 'vts-write-'))
   const dir = path.join(root, 'episodes', 'EP01')
   mkdirSync(path.join(dir, 'frames'), { recursive: true })
-  mkdirSync(path.join(root, '测试剧_分集剧本'), { recursive: true })
-  mkdirSync(path.join(root, '测试剧_分集文字稿'), { recursive: true })
   writeFileSync(path.join(dir, 'frames', '00-00-03.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]))
   writeFileSync(path.join(dir, 'frames', 'index.json'), JSON.stringify({
     frames: [{ file: '00-00-03.jpg', time: '00:00:03', seconds: 3 }],
@@ -141,11 +139,9 @@ test('面板里点「写剧本」：不离开面板，模型返回的 JSON 落�
   assert.equal(done, true, '写剧本任务没有结束')
 
   const { readFile } = await import('node:fs/promises')
-  const scriptFile = path.join(root, '测试剧_分集剧本', '第1集.txt')
-  const text = await readFile(scriptFile, 'utf8')
-  assert.match(text, /第1集/)
-  assert.match(text, /【看点】/)
-  assert.match(text, /【第1集完】/)
+  const script = JSON.parse(await readFile(path.join(root, 'episodes', 'EP01', 'script.json'), 'utf8'))
+  assert.equal(script.title, '十点钟的藤条')
+  assert.equal(script.scenes.length, 2)
 })
 
 test('面板里点「删除」：项目目录和列表项一起消失', async () => {
