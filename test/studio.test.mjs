@@ -269,3 +269,13 @@ test('写剧本默认走 Agent 框架：子 agent 写完后插件认账', async 
   assert.equal(done.no, 1)
   assert.match(done.message, /第 1 集完成/)
 })
+
+test('图片按字节预算抽稀：超预算时均匀丢中间、保首尾', async () => {
+  const { fitFramesByBytes } = await import('../lib/studio.mjs')
+  const frames = [0, 1, 2, 3, 4].map((i) => ({ time: `t${i}`, bytes: 600 }))
+  const fitted = fitFramesByBytes(frames, { maxMessageImageBytes: 1500 })
+  assert.equal(fitted.length, 2)
+  assert.equal(fitted[0].time, 't0')
+  assert.equal(fitted[1].time, 't4')
+  assert.deepEqual(fitFramesByBytes(frames, {}).length, 5)
+})

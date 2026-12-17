@@ -1,6 +1,6 @@
 {
   "name": "dsh-video-to-script",
-  "version": "1.11.6",
+  "version": "1.12.0",
   "private": false,
   "type": "module",
   "engines": {
