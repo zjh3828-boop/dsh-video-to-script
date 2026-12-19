@@ -188,6 +188,7 @@ function VtsPanel() {
   const [updating, setUpdating] = React.useState(false)
   const [engine, setEngine] = React.useState(null)
   const polling = React.useRef(null)
+  const initialized = React.useRef(false)
 
   const load = React.useCallback(async () => {
     try {
@@ -200,11 +201,12 @@ function VtsPanel() {
         maxFrames: data.settings.maxFrames,
         frameMaxEdge: data.settings.frameMaxEdge,
       })
-      setForm((current) => ({
-        ...current,
-        outputRoot: current.outputRoot || data.outputRoot || '',
-        hotwords: current.hotwords || (data.settings.hotwords || []).join(' '),
-      }))
+      if (!initialized.current) {
+        initialized.current = true
+        // 只在第一次打开时给交付路径一个默认值；之后用户删了什么就是什么，轮询不再回填。
+        // 热词按项目单独填，绝不从上一个项目/全局设置里带过来。
+        setForm((current) => ({ ...current, outputRoot: current.outputRoot || data.outputRoot || '' }))
+      }
     } catch (err) {
       setError(String(err && err.message ? err.message : err))
     }
@@ -261,15 +263,16 @@ function VtsPanel() {
     setCreating(true)
     try {
       const hotwords = String(form.hotwords || '').split(/[\s,，]+/).filter(Boolean)
-      await vtsFetch('/settings', { ...draft, outputRoot: form.outputRoot, hotwords })
+      await vtsFetch('/settings', { ...draft, outputRoot: form.outputRoot })
       const data = await vtsFetch('/project', {
         name: form.name,
         source: form.source,
         only: form.only,
         outputRoot: form.outputRoot,
+        hotwords,
       })
       flash(`已创建「${data.name}」，${data.episodes} 集`)
-      setForm((current) => ({ ...current, name: '', source: '', only: '' }))
+      setForm((current) => ({ ...current, name: '', source: '', only: '', hotwords: '' }))
       await load()
     } catch (err) {
       setError(String(err && err.message ? err.message : err))

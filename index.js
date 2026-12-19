@@ -410,6 +410,8 @@ async function transcribeTool(args, config) {
     if (Array.isArray(args.hotwords) && args.hotwords.length) {
       writeSettings({ hotwords: args.hotwords })
       settings.hotwords = args.hotwords
+      project.hotwords = [...new Set(args.hotwords.map((word) => String(word).trim()).filter(Boolean))]
+      saveProject(project)
     }
     const results = await runTranscribe(project, selected, { settings, python: asrPython.path, force: Boolean(args.force) })
     const lines = ['## 逐句转写', '', ...(resolved.note ? [`> ${resolved.note}`] : [])]
@@ -451,7 +453,8 @@ async function write(args, config) {
       settings.nameAliases,
     )
     const checked = validateEpisodeScript(normalized, no)
-    const issues = [...checked.issues, ...castProblems(normalized, buildCast(project, settings))]
+    const castSettings = Array.isArray(project.hotwords) ? { ...settings, hotwords: project.hotwords } : settings
+    const issues = [...checked.issues, ...castProblems(normalized, buildCast(project, castSettings))]
     const errors = issues.filter((item) => item.level === 'error').length
     const warnings = issues.filter((item) => item.level === 'warn').length
     const { stats } = checked
@@ -822,6 +825,7 @@ async function createProjectFromPanel(body) {
     outputRoot: path.resolve(outputRoot),
     ffprobe: ffmpeg ? ffmpeg.ffprobe : null,
     only: body.only || null,
+    hotwords: Array.isArray(body.hotwords) ? body.hotwords : [],
   })
   rememberProject(project.root)
   return { ok: true, root: project.root, name: project.name, episodes: project.episodes.length, numbers: project.episodes.map((e) => e.no) }
@@ -869,6 +873,7 @@ async function visionServices(ctx) {
  */
 async function writeScriptsStep(project, episodes, settings, ctx, job) {
   const services = liveModel(ctx)
+  const effective = Array.isArray(project.hotwords) ? { ...settings, hotwords: project.hotwords } : settings
   const onProgress = (progress) => {
     job.done = progress.index - 1
     job.current = progress.episode
@@ -877,7 +882,7 @@ async function writeScriptsStep(project, episodes, settings, ctx, job) {
   if (engine === 'agent' && services.subagents && services.agents) {
     try {
       const outcome = await runWriteViaAgent(project, episodes, {
-        settings, subagents: services.subagents, agents: services.agents, onProgress,
+        settings: effective, subagents: services.subagents, agents: services.agents, onProgress,
       })
       if (outcome.written.length || !outcome.failed.length) return { ...outcome, engine: 'agent' }
       job.message = `Agent 模式没写成，改用直调模型重试：${outcome.failed[0].message}`
@@ -887,7 +892,7 @@ async function writeScriptsStep(project, episodes, settings, ctx, job) {
   }
   const vision = await visionServices(ctx)
   const outcome = await runWriteScripts(project, episodes, {
-    settings,
+    settings: effective,
     llm: vision.llm,
     attachments: vision.attachments,
     provider: vision.provider,
