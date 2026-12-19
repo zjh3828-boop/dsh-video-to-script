@@ -518,6 +518,31 @@ function VtsSidebarAction(props) {
   wide ? h('span', { style: { whiteSpace: 'nowrap' } }, '视频转剧本') : null)
 }
 
+/** 量聊天输入框（或主聊天栏）的中心 X，让进度胶囊对准聊天区域而不是整个窗口。 */
+function vtsChatAnchorX() {
+  try {
+    if (typeof document === 'undefined' || typeof window === 'undefined' || typeof document.querySelectorAll !== 'function') return null
+    const vw = window.innerWidth || 0
+    const editables = Array.from(document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable=""], input[placeholder]'))
+      .map((el) => ({ el, rect: el.getBoundingClientRect() }))
+      .filter(({ el, rect }) => rect && rect.width >= 220 && rect.height >= 18 && rect.left >= 0 && rect.right <= vw + 1
+        && (el.tagName === 'TEXTAREA' || el.isContentEditable === true || /发消息|创建任务|输入消息|消息/.test(el.getAttribute('placeholder') || '')))
+    if (editables.length) {
+      editables.sort((a, b) => (b.rect.width * b.rect.height) - (a.rect.width * a.rect.height))
+      const rect = editables[0].rect
+      return rect.left + rect.width / 2
+    }
+    const main = document.querySelector('main')
+    if (main) {
+      const rect = main.getBoundingClientRect()
+      if (rect && rect.width > 0 && rect.left >= 0) return rect.left + rect.width / 2
+    }
+  } catch {
+    /* 量不到就退回窗口居中 */
+  }
+  return null
+}
+
 function VtsOverlay() {
   const [open, setOpen] = React.useState(vtsPanel.value)
   const [job, setJob] = React.useState(null)
@@ -535,9 +560,12 @@ function VtsOverlay() {
     }
     tick()
     const timer = setInterval(tick, 3000)
+    const onResize = () => { tick() }
+    window.addEventListener('resize', onResize)
     return () => {
       alive = false
       clearInterval(timer)
+      window.removeEventListener('resize', onResize)
     }
   }, [open])
   React.useEffect(() => {
@@ -569,6 +597,7 @@ function VtsOverlay() {
     const statusText = finished
       ? (failed ? '有集没写成' : (job.message || '已完成'))
       : `${label} ${job.done || 0}/${job.total}`
+    const anchorX = vtsChatAnchorX()
     const pill = h('div', {
       role: 'button',
       tabIndex: 0,
@@ -576,7 +605,7 @@ function VtsOverlay() {
       onClick: () => vtsPanel.set(true),
       onKeyDown: (event) => { if (event && (event.key === 'Enter' || event.key === ' ')) vtsPanel.set(true) },
       style: {
-        position: 'fixed', top: 5, left: '50%', transform: 'translateX(-50%)', zIndex: 2147482999,
+        position: 'fixed', top: 5, left: anchorX == null ? '50%' : anchorX, transform: 'translateX(-50%)', zIndex: 2147482999,
         height: 26, maxWidth: 'min(470px, 38vw)', boxSizing: 'border-box',
         display: 'flex', alignItems: 'center', gap: 7, padding: '0 12px',
         background: C.layer1, color: C.text,
