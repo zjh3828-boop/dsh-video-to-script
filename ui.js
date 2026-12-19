@@ -576,26 +576,26 @@ function VtsOverlay() {
       onClick: () => vtsPanel.set(true),
       onKeyDown: (event) => { if (event && (event.key === 'Enter' || event.key === ' ')) vtsPanel.set(true) },
       style: {
-        position: 'fixed', right: 14, top: 76, zIndex: 2147482999, width: 176,
-        boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 6,
-        padding: '10px 12px', background: C.layer1, color: C.text,
-        border: `1px solid ${failed ? C.error : finished ? C.success : C.line2}`, borderRadius: 14,
-        boxShadow: '0 8px 24px rgba(0,0,0,0.18)', cursor: 'pointer', fontSize: 12,
-        WebkitAppRegion: 'no-drag', pointerEvents: 'auto',
+        position: 'fixed', top: 5, left: '50%', transform: 'translateX(-50%)', zIndex: 2147482999,
+        height: 26, maxWidth: 'min(470px, 38vw)', boxSizing: 'border-box',
+        display: 'flex', alignItems: 'center', gap: 7, padding: '0 12px',
+        background: C.layer1, color: C.text,
+        border: `1px solid ${failed ? C.error : finished ? C.success : C.line2}`, borderRadius: 999,
+        boxShadow: '0 2px 8px rgba(0,0,0,0.12)', cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap',
+        WebkitAppRegion: 'no-drag', pointerEvents: 'auto', overflow: 'hidden',
       },
     },
-    h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-      h('span', { style: S.dot(failed ? C.error : finished ? C.success : C.brand) }),
-      h('span', { style: { fontWeight: 700, fontSize: 12.5 } }, '视频转剧本')),
+    h('span', { style: S.dot(failed ? C.error : finished ? C.success : C.brand) }),
+    h('span', { style: { fontWeight: 700, fontSize: 12, flexShrink: 0 } }, '视频转剧本'),
     job.name
-      ? h('div', { style: { color: C.dim, fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, job.name)
+      ? h('span', { style: { color: C.dim, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flexShrink: 1 } }, job.name)
       : null,
-    h('div', { style: { fontWeight: 600, color: failed ? C.error : C.text, fontSize: 12.5, lineHeight: '17px' } }, statusText),
+    h('span', { style: { fontWeight: 600, color: failed ? C.error : C.text, fontSize: 12, flexShrink: 0 } }, failed && finished ? '有集没写成' : finished ? '已完成' : `${label} ${job.done || 0}/${job.total}`),
     finished
       ? null
-      : h('span', { style: { width: '100%', height: 5, background: C.layer2, borderRadius: 999, overflow: 'hidden', display: 'block' } },
+      : h('span', { style: { width: 52, height: 4, background: C.layer2, borderRadius: 999, overflow: 'hidden', display: 'inline-block', flexShrink: 0 } },
         h('span', { style: { display: 'block', width: `${ratio * 100}%`, height: '100%', background: C.brand } })),
-    h('div', { style: { color: C.brand, fontSize: 11.5, textAlign: 'right' } }, '点击查看 →'))
+    h('span', { style: { color: C.brand, fontSize: 11.5, flexShrink: 0 } }, '点开查看'))
     return portal(pill)
   }
 
