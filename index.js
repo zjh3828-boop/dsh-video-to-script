@@ -36,13 +36,13 @@ import {
   sanitizeName,
   saveProject,
 } from './lib/project.mjs'
-import { normalizeEpisodeScript, SCRIPT_INPUT_SCHEMA, validateEpisodeScript } from './lib/script.mjs'
+import { applyNameAliases, normalizeEpisodeScript, SCRIPT_INPUT_SCHEMA, validateEpisodeScript } from './lib/script.mjs'
 import { exportProject } from './lib/export.mjs'
 import { ensureAsrPython, ensureFfmpeg, ensureRenderPython, readState } from './lib/provision.mjs'
 import { collectProjects, panelSnapshot, revealPath, sanitizeSettingsPatch, startInstall } from './lib/panel.mjs'
 import { forgetProject, rememberProject } from './lib/registry.mjs'
 import { runExport, runMedia, runTranscribe } from './lib/pipeline.mjs'
-import { runWriteScripts } from './lib/studio.mjs'
+import { buildCast, castProblems, dedupeLines, repairActionPronouns, runWriteScripts } from './lib/studio.mjs'
 import { runWriteViaAgent } from './lib/agent-writer.mjs'
 import { applyUpdate, checkUpdate } from './lib/update.mjs'
 
@@ -435,25 +435,6 @@ async function transcribeTool(args, config) {
 
 /* ------------------------------------------------------------------- write */
 
-function applyNameAliases(episode, aliases) {
-  const pairs = Object.entries(aliases || {})
-    .filter(([from, to]) => from && to && from !== to)
-    .sort((a, b) => b[0].length - a[0].length)
-  if (!pairs.length) return episode
-  const map = (text) => {
-    if (typeof text !== 'string') return text
-    return pairs.reduce((value, [from, to]) => value.split(from).join(to), text)
-  }
-  for (const scene of episode.scenes || []) {
-    for (const character of scene.characters || []) character.name = map(character.name)
-    for (const beat of scene.beats || []) {
-      if (beat.speaker) beat.speaker = map(beat.speaker)
-      if (beat.type === 'action') beat.text = map(beat.text)
-    }
-  }
-  return episode
-}
-
 async function write(args, config) {
   return withContext(config, async ({ settings }) => {
     const resolved = resolveProject(args.project, settings)
@@ -464,8 +445,16 @@ async function write(args, config) {
     const input = args.script || args.scene || null
     if (!input || typeof input !== 'object') return fail('要给 script：这一集的场次 JSON（scenes 数组）。')
 
-    const normalized = applyNameAliases(normalizeEpisodeScript(input, no), settings.nameAliases)
-    const { issues, stats, errors, warnings } = validateEpisodeScript(normalized, no)
+    // 跟面板直调引擎同一套前置修补：去重台词、代词换人名、统一人物别名，再做格式校验和地名/人物检查
+    const normalized = applyNameAliases(
+      repairActionPronouns(dedupeLines(normalizeEpisodeScript(input, no))),
+      settings.nameAliases,
+    )
+    const checked = validateEpisodeScript(normalized, no)
+    const issues = [...checked.issues, ...castProblems(normalized, buildCast(project, settings))]
+    const errors = issues.filter((item) => item.level === 'error').length
+    const warnings = issues.filter((item) => item.level === 'warn').length
+    const { stats } = checked
     const paths = episodePaths(project, episode)
     ensureDir(paths.dir)
 
@@ -961,15 +950,15 @@ async function startPanelJob(body, ctx) {
       if (outcome.failed.length) {
         job.error = `第 ${outcome.failed.map((item) => item.no).join('、')} 集没写成：${outcome.failed[0].message}`
       }
-      if (!outcome.failed.length) {
+      if (outcome.written.length) {
         job.phase = '导出'
         job.done = 0
         try {
           const python = await ensureRenderPython(settings)
           await runExport(project, { python: python.path })
-          job.message = `写完 ${outcome.written.length} 集，已导出`
+          job.message = `写完 ${outcome.written.length} 集${outcome.failed.length ? `（${outcome.failed.length} 集失败）` : ''}，已导出`
         } catch (error) {
-          job.error = `剧本写完了，导出失败：${String(error && error.message ? error.message : error)}`
+          job.error = `导出失败：${String(error && error.message ? error.message : error)}`
         }
       }
     } else if (step === 'media') {
