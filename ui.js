@@ -589,7 +589,8 @@ function VtsOverlay() {
       onClick: () => vtsPanel.set(true),
       onKeyDown: (event) => { if (event && (event.key === 'Enter' || event.key === ' ')) vtsPanel.set(true) },
       style: {
-        position: 'fixed', top: 12, left: '50%', transform: 'translateX(-50%)', zIndex: 2147482999,
+        position: 'fixed', top: 64, left: '50%', transform: 'translateX(-50%)', zIndex: 2147482999,
+        WebkitAppRegion: 'no-drag',
         display: 'flex', alignItems: 'center', gap: 8, background: C.layer1, color: C.text,
         border: `1px solid ${failed ? C.error : C.line2}`, borderRadius: 12, padding: '8px 14px',
         boxShadow: '0 8px 24px rgba(0,0,0,0.18)', cursor: 'pointer', fontSize: 12.5, maxWidth: 'min(720px, 92vw)',
