@@ -487,50 +487,11 @@ function VtsSettingsIcon(props) {
 
 function VtsSidebarAction(props) {
   const [open, setOpen] = React.useState(vtsPanel.value)
-  const [job, setJob] = React.useState(null)
   React.useEffect(() => vtsPanel.subscribe(() => setOpen(vtsPanel.value)), [])
-  React.useEffect(() => {
-    if (open) return undefined
-    let alive = true
-    const tick = async () => {
-      try {
-        const data = await vtsFetch('/status')
-        if (alive) setJob(data.job || null)
-      } catch {
-        /* 侧边栏轮询失败就等下一次 */
-      }
-    }
-    tick()
-    const timer = setInterval(tick, 3000)
-    return () => {
-      alive = false
-      clearInterval(timer)
-    }
-  }, [open])
   const wide = Boolean(props && props.wide)
-  let hint = ''
-  let failed = false
-  let finished = false
-  if (job) {
-    finished = Boolean(job.finishedAt)
-    let visible = !finished
-    if (finished) {
-      const age = Date.now() - new Date(job.finishedAt).getTime()
-      visible = Number.isFinite(age) && age <= 20000
-    }
-    if (visible) {
-      failed = Boolean(job.error)
-      if (finished) {
-        hint = failed ? '有集没写成' : '完成'
-      } else {
-        const label = job.phase || ({ media: '抽帧', transcribe: '转写', write: '写剧本', all: '处理', export: '导出' })[job.kind] || '处理'
-        hint = `${label} ${job.done || 0}/${job.total}`
-      }
-    }
-  }
   return h('button', {
     type: 'button',
-    title: hint ? `视频转剧本 · ${hint}` : '视频转剧本',
+    title: '视频转剧本',
     'aria-label': '视频转剧本',
     'aria-pressed': open,
     onClick: () => {
@@ -539,7 +500,6 @@ function VtsSidebarAction(props) {
       else vtsOpenSettings()
     },
     style: {
-      position: 'relative',
       display: 'flex',
       alignItems: 'center',
       justifyContent: wide ? 'flex-start' : 'center',
@@ -555,30 +515,31 @@ function VtsSidebarAction(props) {
     },
   },
   h(VtsIcon, { size: 16 }),
-  wide
-    ? h('span', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
-      h('span', { style: { whiteSpace: 'nowrap' } }, '视频转剧本'),
-      hint
-        ? h('span', {
-          style: {
-            fontSize: 10.5, fontWeight: 600, whiteSpace: 'nowrap',
-            color: failed ? C.error : finished ? C.success : C.brand,
-          },
-        }, hint)
-        : null)
-    : hint
-      ? h('span', {
-        style: {
-          position: 'absolute', top: 3, right: 3, width: 7, height: 7, borderRadius: '50%',
-          background: failed ? C.error : finished ? C.success : C.brand,
-        },
-      })
-      : null)
+  wide ? h('span', { style: { whiteSpace: 'nowrap' } }, '视频转剧本') : null)
 }
 
 function VtsOverlay() {
   const [open, setOpen] = React.useState(vtsPanel.value)
+  const [job, setJob] = React.useState(null)
   React.useEffect(() => vtsPanel.subscribe(() => setOpen(vtsPanel.value)), [])
+  React.useEffect(() => {
+    if (open) return undefined
+    let alive = true
+    const tick = async () => {
+      try {
+        const data = await vtsFetch('/status')
+        if (alive) setJob(data.job || null)
+      } catch {
+        /* 面板收起时接口偶尔失败就等下一次轮询 */
+      }
+    }
+    tick()
+    const timer = setInterval(tick, 3000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [open])
   React.useEffect(() => {
     if (!open || typeof window.addEventListener !== 'function') return undefined
     const onKey = (event) => {
@@ -587,7 +548,57 @@ function VtsOverlay() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
-  if (!open) return null
+
+  const portal = (node) => {
+    if (typeof document !== 'undefined' && document.body && portalTarget && typeof portalTarget.createPortal === 'function') {
+      return portalTarget.createPortal(node, document.body)
+    }
+    return node
+  }
+
+  if (!open) {
+    if (!job) return null
+    const finished = Boolean(job.finishedAt)
+    if (finished) {
+      const age = Date.now() - new Date(job.finishedAt).getTime()
+      if (!Number.isFinite(age) || age > 20000) return null
+    }
+    const label = job.phase || ({ media: '抽帧', transcribe: '转写', write: '写剧本', all: '处理', export: '导出' })[job.kind] || job.kind
+    const failed = Boolean(job.error)
+    const ratio = job.total ? Math.min(1, (job.done || 0) / job.total) : 0
+    const statusText = finished
+      ? (failed ? '有集没写成' : (job.message || '已完成'))
+      : `${label} ${job.done || 0}/${job.total}`
+    const pill = h('div', {
+      role: 'button',
+      tabIndex: 0,
+      title: job.error || job.message || '',
+      onClick: () => vtsPanel.set(true),
+      onKeyDown: (event) => { if (event && (event.key === 'Enter' || event.key === ' ')) vtsPanel.set(true) },
+      style: {
+        position: 'fixed', right: 14, top: 76, zIndex: 2147482999, width: 176,
+        boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 6,
+        padding: '10px 12px', background: C.layer1, color: C.text,
+        border: `1px solid ${failed ? C.error : finished ? C.success : C.line2}`, borderRadius: 14,
+        boxShadow: '0 8px 24px rgba(0,0,0,0.18)', cursor: 'pointer', fontSize: 12,
+        WebkitAppRegion: 'no-drag', pointerEvents: 'auto',
+      },
+    },
+    h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+      h('span', { style: S.dot(failed ? C.error : finished ? C.success : C.brand) }),
+      h('span', { style: { fontWeight: 700, fontSize: 12.5 } }, '视频转剧本')),
+    job.name
+      ? h('div', { style: { color: C.dim, fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, job.name)
+      : null,
+    h('div', { style: { fontWeight: 600, color: failed ? C.error : C.text, fontSize: 12.5, lineHeight: '17px' } }, statusText),
+    finished
+      ? null
+      : h('span', { style: { width: '100%', height: 5, background: C.layer2, borderRadius: 999, overflow: 'hidden', display: 'block' } },
+        h('span', { style: { display: 'block', width: `${ratio * 100}%`, height: '100%', background: C.brand } })),
+    h('div', { style: { color: C.brand, fontSize: 11.5, textAlign: 'right' } }, '点击查看 →'))
+    return portal(pill)
+  }
+
   const node = h('div', {
     onClick: (event) => {
       if (event.target === event.currentTarget) vtsPanel.set(false)
@@ -619,8 +630,5 @@ function VtsOverlay() {
     }, '设置')),
     h(VtsPanel)),
   )
-  if (typeof document !== 'undefined' && document.body && portalTarget && typeof portalTarget.createPortal === 'function') {
-    return portalTarget.createPortal(node, document.body)
-  }
-  return node
+  return portal(node)
 }
