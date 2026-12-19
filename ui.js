@@ -150,7 +150,7 @@ function ProjectCard(props) {
     ),
     runningThis && job.total
       ? h('div', null,
-        h('div', { style: { ...S.hint, marginTop: 6 } }, `${job.phase || ({ media: '抽帧', transcribe: '转写', write: '写剧本', all: '处理', export: '导出' })[job.kind] || job.kind} ${job.done || 0}/${job.total}`),
+        h('div', { style: { ...S.hint, marginTop: 6 } }, `${job.phase || ({ media: '抽帧', transcribe: '转写', write: '写剧本', all: '处理', export: '导出' })[job.kind] || job.kind} ${job.done || 0}/${job.total} · 后台运行中，收起面板不影响`),
         h('div', { style: S.bar }, h('div', { style: S.barFill(job.total ? job.done / job.total : 0) })))
       : null,
     !runningThis && job && job.root === project.root && job.error
@@ -550,7 +550,7 @@ function VtsOverlay() {
       type: 'button',
       onClick: () => vtsPanel.set(false),
       style: { background: 'transparent', border: `1px solid ${C.line2}`, borderRadius: 8, color: C.dim, cursor: 'pointer', fontSize: 12.5, padding: '5px 12px' },
-    }, '← 关闭'),
+    }, '← 收起（后台继续）'),
     h('button', {
       type: 'button',
       onClick: () => {
