@@ -537,7 +537,26 @@ function VtsSidebarAction(props) {
 
 function VtsOverlay() {
   const [open, setOpen] = React.useState(vtsPanel.value)
+  const [job, setJob] = React.useState(null)
   React.useEffect(() => vtsPanel.subscribe(() => setOpen(vtsPanel.value)), [])
+  React.useEffect(() => {
+    if (open) return undefined
+    let alive = true
+    const tick = async () => {
+      try {
+        const data = await vtsFetch('/status')
+        if (alive) setJob(data.job || null)
+      } catch {
+        /* 面板收起时接口偶尔失败就等下一次轮询 */
+      }
+    }
+    tick()
+    const timer = setInterval(tick, 3000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [open])
   React.useEffect(() => {
     if (!open || typeof window.addEventListener !== 'function') return undefined
     const onKey = (event) => {
@@ -546,7 +565,57 @@ function VtsOverlay() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
-  if (!open) return null
+
+  const portal = (node) => {
+    if (typeof document !== 'undefined' && document.body && portalTarget && typeof portalTarget.createPortal === 'function') {
+      return portalTarget.createPortal(node, document.body)
+    }
+    return node
+  }
+
+  if (!open) {
+    if (!job) return null
+    const finished = Boolean(job.finishedAt)
+    if (finished) {
+      const age = Date.now() - new Date(job.finishedAt).getTime()
+      if (!Number.isFinite(age) || age > 20000) return null
+    }
+    const label = job.phase || ({ media: '抽帧', transcribe: '转写', write: '写剧本', all: '处理', export: '导出' })[job.kind] || job.kind
+    const failed = Boolean(job.error)
+    const ratio = job.total ? Math.min(1, (job.done || 0) / job.total) : 0
+    const shown = job.name || ''
+    const dot = h('span', { style: S.dot(failed ? C.error : finished ? C.success : C.brand) })
+    const title = h('span', { style: { fontWeight: 600 } }, '视频转剧本')
+    const name = shown
+      ? h('span', { style: { color: C.dim, maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, shown)
+      : null
+    const status = h('span', {
+      title: job.error || job.message || '',
+      style: { fontWeight: 600, color: failed ? C.error : C.text, maxWidth: 360, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+    }, finished
+      ? (failed ? `${job.message || '未全部完成'} · 有集没写成` : (job.message || '已完成'))
+      : `${label} ${job.done || 0}/${job.total}`)
+    const bar = finished
+      ? null
+      : h('span', { style: { width: 120, height: 6, background: C.layer2, borderRadius: 999, overflow: 'hidden', display: 'inline-block' } },
+        h('span', { style: { display: 'block', width: `${ratio * 100}%`, height: '100%', background: C.brand } }))
+    const hint = h('span', { style: { color: C.brand, fontSize: 12 } }, '点击查看')
+    const pill = h('div', {
+      role: 'button',
+      tabIndex: 0,
+      onClick: () => vtsPanel.set(true),
+      onKeyDown: (event) => { if (event && (event.key === 'Enter' || event.key === ' ')) vtsPanel.set(true) },
+      style: {
+        position: 'fixed', top: 12, left: '50%', transform: 'translateX(-50%)', zIndex: 2147482999,
+        display: 'flex', alignItems: 'center', gap: 8, background: C.layer1, color: C.text,
+        border: `1px solid ${failed ? C.error : C.line2}`, borderRadius: 12, padding: '8px 14px',
+        boxShadow: '0 8px 24px rgba(0,0,0,0.18)', cursor: 'pointer', fontSize: 12.5, maxWidth: 'min(720px, 92vw)',
+        boxSizing: 'border-box', pointerEvents: 'auto',
+      },
+    }, dot, title, name, status, bar, hint)
+    return portal(pill)
+  }
+
   const node = h('div', {
     onClick: (event) => {
       if (event.target === event.currentTarget) vtsPanel.set(false)
@@ -578,10 +647,7 @@ function VtsOverlay() {
     }, '设置')),
     h(VtsPanel)),
   )
-  if (typeof document !== 'undefined' && document.body && portalTarget && typeof portalTarget.createPortal === 'function') {
-    return portalTarget.createPortal(node, document.body)
-  }
-  return node
+  return portal(node)
 }
 
 
