@@ -464,9 +464,16 @@ function VtsPanel() {
               h('input', { style: S.input, type: 'number', min: '1', value: draft.maxFrames, onChange: setDraftField('maxFrames') })),
             h('div', null,
               h('label', { style: S.label }, '帧最长边'),
-              h('input', { style: S.input, type: 'number', min: '64', value: draft.frameMaxEdge, onChange: setDraftField('frameMaxEdge') })),
-          ),
-          )
+  h('input', { style: S.input, type: 'number', min: '64', value: draft.frameMaxEdge, onChange: setDraftField('frameMaxEdge') })),
+  ),
+  h('div', { style: { marginTop: 12, paddingTop: 10, borderTop: `1px solid ${C.line}`, color: C.dim, fontSize: 12, lineHeight: 1.75, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '4px 24px' } },
+    h('div', null, h('b', { style: { color: C.text } }, '切换阈值（默认 0.22）'), '：画面换镜头的灵敏度。调大 → 切出的镜头少 → 关键帧少，写剧本能看的画面少；调小 → 镜头多、帧更多，能看清更多细节，但更慢、token 更多。'),
+    h('div', null, h('b', { style: { color: C.text } }, '每集最少帧（默认 12）'), '：每集至少抽多少张关键帧，不够时均匀补帧。调大 → 画面覆盖更全、剧本细节更多，但更慢更费；调小 → 省钱但可能漏画面。'),
+    h('div', null, h('b', { style: { color: C.text } }, '每集最多帧（默认 36）'), '：每集最多抽多少张，超过就删到上限。调大 → 保留更多镜头细节，但模型一次看图更多，更慢、更挤图片额度；调小 → 快，但可能漏关键镜头。'),
+    h('div', null, h('b', { style: { color: C.text } }, '帧最长边（默认 800px）'), '：关键帧图片的最大边长。调大 → 人脸、文字、道具更清楚，但图更大、视觉 token 更多、更慢；调小 → 更快更省，但太低（如 300 以下）会看不清人物和表情。'),
+    h('div', { style: { gridColumn: '1 / -1', marginTop: 4, color: C.warn } }, '这四项只影响「抽关键帧（画面）→ 写剧本」：画面看得准不准、快慢和 token 用量。台词转写（FunASR 语音识别）不受这四项影响；已抽过的帧不会自动重抽，改了要重新抽帧才生效。'),
+  ),
+  )
         : null,
     ),
 
