@@ -409,7 +409,7 @@ function VtsPanel() {
         ),
         h('div', { style: { marginBottom: 12 } },
           h('label', { style: S.label }, '热词（人名、地名，转写时优先认）'),
-          h('input', { style: S.input, value: form.hotwords, onChange: setFormField('hotwords'), placeholder: '周念 陈瑾 小七 江城' })),
+        h('input', { style: S.input, value: form.hotwords, onChange: setFormField('hotwords'), placeholder: '只填这部剧的人名、地名（可留空）' })),
         h('div', { style: S.row },
           h('span', { style: S.hint }, ''),
           h('button', {
