@@ -137,7 +137,7 @@ FunASR 这套是 Paraformer-Large 中文模型 + FSMN-VAD 断句 + CT-Punc 标�
 | `ffmpegPath` / `ffprobePath` | 自动探测 | 绝对路径 |
 | `asrPythonPath` | 自动探测 venv | 装好 funasr 的解释器 |
 | `pythonPath` | DSH 自带 python | 生成 docx |
-| `hotwords` | 空 | 人名、地名、专有名词。面板里新建项目时填的热词按项目保存在 `project.json`，不会带到别的项目；设置里这个字段只给工具调用和没有该字段的旧项目兜底 |
+| `hotwords` | 空 | 人名、地名、专有名词。面板里新建项目时填的热词按项目保存在 `project.json`，不会带到别的项目；项目没有 hotwords 字段就当空，绝不回退到全局设置 |
 | `sceneThreshold` | 0.22 | 越大切点越少 |
 | `minFrames` / `maxFrames` | 8 / 18 | 每集抽帧上下限（原提示词规范）；100 秒竖屏短剧切点密，面板可一键切「密集模式 12 / 36」 |
 | `frameMaxEdge` | 800 | 关键帧最长边像素 |

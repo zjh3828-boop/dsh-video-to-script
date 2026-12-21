@@ -408,8 +408,6 @@ async function transcribeTool(args, config) {
       )
     }
     if (Array.isArray(args.hotwords) && args.hotwords.length) {
-      writeSettings({ hotwords: args.hotwords })
-      settings.hotwords = args.hotwords
       project.hotwords = [...new Set(args.hotwords.map((word) => String(word).trim()).filter(Boolean))]
       saveProject(project)
     }
@@ -450,10 +448,14 @@ async function write(args, config) {
     // 跟面板直调引擎同一套前置修补：去重台词、代词换人名、统一人物别名，再做格式校验和地名/人物检查
     const normalized = applyNameAliases(
       repairActionPronouns(dedupeLines(normalizeEpisodeScript(input, no))),
-      settings.nameAliases,
+      project.nameAliases || {},
     )
     const checked = validateEpisodeScript(normalized, no)
-    const castSettings = Array.isArray(project.hotwords) ? { ...settings, hotwords: project.hotwords } : settings
+    const castSettings = {
+      ...settings,
+      hotwords: Array.isArray(project.hotwords) ? project.hotwords : [],
+      nameAliases: project.nameAliases || {},
+    }
     const issues = [...checked.issues, ...castProblems(normalized, buildCast(project, castSettings))]
     const errors = issues.filter((item) => item.level === 'error').length
     const warnings = issues.filter((item) => item.level === 'warn').length
@@ -873,7 +875,11 @@ async function visionServices(ctx) {
  */
 async function writeScriptsStep(project, episodes, settings, ctx, job) {
   const services = liveModel(ctx)
-  const effective = Array.isArray(project.hotwords) ? { ...settings, hotwords: project.hotwords } : settings
+  const effective = {
+    ...settings,
+    hotwords: Array.isArray(project.hotwords) ? project.hotwords : [],
+    nameAliases: project.nameAliases || {},
+  }
   const onProgress = (progress) => {
     job.done = progress.index - 1
     job.current = progress.episode
@@ -1193,7 +1199,7 @@ export function apply(ctx, config = {}) {
       name: 'video_script_transcribe',
       description: [
   '用 FunASR（Paraformer-Large + FSMN-VAD + CT-Punc）把音轨转成逐句文字，带每句起止时间码，写 episodes/EPxx/transcript.json。',
-        'hotwords 传人名、地名、专有名词，能明显减少同音错字；会顺手存进设置。',
+  'hotwords 传人名、地名、专有名词，能明显减少同音错字；只记在这个项目的 project.json 里，不写全局设置。',
         '缺 FunASR 时首次调用会自动装（torch CPU + funasr，约 3-5GB，十分钟上下），装完接着转。已有转写默认复用，force: true 才重跑。',
       ].join(''),
       parameters: {

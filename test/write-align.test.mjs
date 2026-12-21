@@ -7,8 +7,9 @@ import path from 'node:path'
 process.env.DSH_HOME = mkdtempSync(path.join(tmpdir(), 'vts-align-home-'))
 mkdirSync(path.join(process.env.DSH_HOME, 'video-to-script'), { recursive: true })
 writeFileSync(path.join(process.env.DSH_HOME, 'video-to-script', 'settings.json'), JSON.stringify({
-  nameAliases: { 周淮安: '周念父亲' },
-  hotwords: ['周念', '陈瑾', '周念父亲'],
+  // 全局设置里的旧热词/别名不该影响任何项目
+  nameAliases: { 周淮安: '旧项目人物' },
+  hotwords: ['旧项目热词', '陈瑾'],
 }))
 const { apply } = await import('../index.js')
 
@@ -27,6 +28,8 @@ function fakeProject() {
   writeFileSync(path.join(dir, 'transcript.json'), JSON.stringify({ sentences: [{ start: 1, end: 2, text: '念念开门。' }] }))
   writeFileSync(path.join(root, 'project.json'), JSON.stringify({
     name: '测试剧', source: '/tmp/source', outputRoot: path.dirname(root),
+    nameAliases: { 周淮安: '周念父亲' },
+    hotwords: ['周念', '陈瑾', '周念父亲'],
     episodes: [{ no: 1, video: '/tmp/source/第1集.mp4', start: 0, duration: 90 }],
   }))
   return root
